@@ -28,7 +28,22 @@ func setupTestDB(t *testing.T) *SQLiteStore {
 			gatekeeper_required INTEGER NOT NULL,
 			notes TEXT,
 			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
+			updated_at TEXT NOT NULL,
+			managed INTEGER NOT NULL DEFAULT 0,
+			managed_pack TEXT NULL,
+			managed_key TEXT NULL,
+			managed_version INTEGER NULL,
+			managed_name TEXT NULL,
+			managed_description TEXT NULL,
+			managed_at TEXT NULL,
+			behavioral_mode TEXT NULL,
+			capacity INTEGER NULL,
+			leak_num INTEGER NULL,
+			leak_den INTEGER NULL,
+			distinct_path_retention_s INTEGER NULL,
+			cooldown_s TEXT NULL,
+			yellow_pair_window_s INTEGER NULL,
+			yellow_quiet_s INTEGER NULL
 		)
 	`)
 	if err != nil {
@@ -47,10 +62,10 @@ func TestStore_Create(t *testing.T) {
 	store := setupTestDB(t)
 
 	policy := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
-		Notes:               stringPtr("Test policy"),
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
+		Notes:              stringPtr("Test policy"),
 	}
 
 	created, err := store.Create(policy)
@@ -80,9 +95,9 @@ func TestStore_GetByHost(t *testing.T) {
 
 	// Create a policy
 	policy := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	created, err := store.Create(policy)
 	if err != nil {
@@ -116,9 +131,9 @@ func TestStore_GetByID(t *testing.T) {
 	store := setupTestDB(t)
 
 	policy := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	created, err := store.Create(policy)
 	if err != nil {
@@ -145,9 +160,9 @@ func TestStore_List(t *testing.T) {
 	hosts := []string{"example.com", "test.com", "demo.com"}
 	for _, host := range hosts {
 		policy := &HostPolicy{
-			Host:                host,
-			KillswitchRequired:  true,
-			GatekeeperRequired:  false,
+			Host:               host,
+			KillswitchRequired: true,
+			GatekeeperRequired: false,
 		}
 		_, err := store.Create(policy)
 		if err != nil {
@@ -169,9 +184,9 @@ func TestStore_Update(t *testing.T) {
 	store := setupTestDB(t)
 
 	policy := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	created, err := store.Create(policy)
 	if err != nil {
@@ -180,10 +195,10 @@ func TestStore_Update(t *testing.T) {
 
 	// Update policy
 	update := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
-		Notes:               stringPtr("Updated notes"),
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
+		Notes:              stringPtr("Updated notes"),
 	}
 
 	updated, err := store.Update(created.ID, update)
@@ -206,9 +221,9 @@ func TestStore_Delete(t *testing.T) {
 	store := setupTestDB(t)
 
 	policy := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	created, err := store.Create(policy)
 	if err != nil {
@@ -235,9 +250,9 @@ func TestStore_UniqueConstraint(t *testing.T) {
 	store := setupTestDB(t)
 
 	policy1 := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	_, err := store.Create(policy1)
 	if err != nil {
@@ -246,9 +261,9 @@ func TestStore_UniqueConstraint(t *testing.T) {
 
 	// Try to create duplicate
 	policy2 := &HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	_, err = store.Create(policy2)
 	if err == nil {

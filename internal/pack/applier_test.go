@@ -5,9 +5,9 @@ import (
 	"os"
 	"testing"
 
-	_ "modernc.org/sqlite"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
+	_ "modernc.org/sqlite"
 )
 
 // setupTestStore creates a test store with the full schema including managed fields
@@ -47,7 +47,15 @@ func setupTestStore(t *testing.T) *store.SQLiteStore {
 			managed_version INTEGER NULL,
 			managed_name TEXT NULL,
 			managed_description TEXT NULL,
-			managed_at TEXT NULL
+			managed_at TEXT NULL,
+			behavioral_mode TEXT NULL,
+			capacity INTEGER NULL,
+			leak_num INTEGER NULL,
+			leak_den INTEGER NULL,
+			distinct_path_retention_s INTEGER NULL,
+			cooldown_s TEXT NULL,
+			yellow_pair_window_s INTEGER NULL,
+			yellow_quiet_s INTEGER NULL
 		)
 	`)
 	if err != nil {
@@ -411,6 +419,68 @@ func TestApplyPack_AntiRecursionConstraints(t *testing.T) {
 	}
 	if !policy2.KillswitchRequired {
 		t.Error("killswitch_required should still be true")
+	}
+}
+
+func TestApplyPack_LoadsShadowThroughCacheAndPreservesMode(t *testing.T) {
+	s := setupTestStore(t)
+	cache := policycache.NewCache(s, 0)
+
+	pack := &PolicyPack{
+		Version: 1,
+		Pack:    "test-pack",
+		Policies: []Policy{
+			{
+				Key:              "test-policy",
+				Name:             "Test Policy",
+				RequiredServices: []string{"killswitch"},
+				Hosts:            []string{"test.example.com"},
+			},
+		},
+	}
+	if err := ApplyPack(s, cache, pack, "", ""); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	loaded, err := cache.Get("test.example.com")
+	if err != nil {
+		t.Fatalf("cache get: %v", err)
+	}
+	if loaded == nil {
+		t.Fatal("pack row was not loaded through the cache")
+	}
+	if loaded.BehavioralMode != "shadow" {
+		t.Fatalf("missing mode = %q", loaded.BehavioralMode)
+	}
+	if loaded.Capacity != nil || loaded.LeakNum != nil || loaded.LeakDen != nil || loaded.CooldownS != nil || loaded.YellowQuietS != nil {
+		t.Fatal("pack row stored evaluator defaults")
+	}
+	if !loaded.KillswitchRequired || loaded.GatekeeperRequired {
+		t.Fatalf("killswitch=%v gatekeeper=%v", loaded.KillswitchRequired, loaded.GatekeeperRequired)
+	}
+
+	capacity := 12
+	loaded.BehavioralMode = "enforce"
+	loaded.Capacity = &capacity
+	if _, err := s.Update(loaded.ID, loaded); err != nil {
+		t.Fatalf("set mode: %v", err)
+	}
+
+	if err := ApplyPack(s, cache, pack, "", ""); err != nil {
+		t.Fatalf("re-apply: %v", err)
+	}
+	again, err := cache.Get("test.example.com")
+	if err != nil {
+		t.Fatalf("cache get after re-apply: %v", err)
+	}
+	if again.BehavioralMode != "enforce" {
+		t.Fatalf("re-apply cleared mode: %q", again.BehavioralMode)
+	}
+	if again.Capacity == nil || *again.Capacity != 12 {
+		t.Fatalf("re-apply cleared capacity: %v", again.Capacity)
+	}
+	if !again.KillswitchRequired {
+		t.Fatal("re-apply dropped killswitch_required")
 	}
 }
 

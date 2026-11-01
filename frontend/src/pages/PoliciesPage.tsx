@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Plus, Edit, Trash2, Search, ChevronLeft, ChevronRight } from 'lucide-react'
 import { policiesApi } from '@/lib/api'
-import type { HostPolicy, CreatePolicyRequest } from '@/lib/types'
+import type { BehavioralMode, HostPolicy, CreatePolicyRequest } from '@/lib/types'
 import { useToast } from '@/hooks/useToast'
 import Button from '@/components/ui/button'
 import Input from '@/components/ui/input'
+import Select from '@/components/ui/select'
 import Badge from '@/components/ui/badge'
 import Dialog from '@/components/ui/dialog'
 import Loading from '@/components/ui/loading'
@@ -24,6 +25,7 @@ export default function PoliciesPage() {
     killswitch_required: false,
     gatekeeper_required: false,
     notes: '',
+    behavioral_mode: 'shadow',
   })
   const { success, error } = useToast()
 
@@ -35,7 +37,7 @@ export default function PoliciesPage() {
     try {
       setLoading(true)
       const data = await policiesApi.list()
-      setPolicies(data)
+      setPolicies(Array.isArray(data) ? data : [])
     } catch (err: any) {
       console.error('Error loading policies:', err)
       const message = err?.response?.data?.error || err?.response?.data?.message || err?.message || 'Failed to load policies'
@@ -52,6 +54,7 @@ export default function PoliciesPage() {
       killswitch_required: false,
       gatekeeper_required: false,
       notes: '',
+      behavioral_mode: 'shadow',
     })
     setDialogOpen(true)
   }
@@ -68,6 +71,7 @@ export default function PoliciesPage() {
       killswitch_required: policy.killswitch_required,
       gatekeeper_required: policy.gatekeeper_required,
       notes: policy.notes || '',
+      behavioral_mode: policy.behavioral_mode || 'shadow',
     })
     setDialogOpen(true)
   }
@@ -93,6 +97,27 @@ export default function PoliciesPage() {
     }
   }
 
+  const handleModeChange = async (policy: HostPolicy, mode: BehavioralMode) => {
+    try {
+      if (policy.managed) {
+        await policiesApi.update(policy.id, { behavioral_mode: mode })
+      } else {
+        await policiesApi.update(policy.id, {
+          host: policy.host,
+          killswitch_required: policy.killswitch_required,
+          gatekeeper_required: policy.gatekeeper_required,
+          notes: policy.notes || '',
+          behavioral_mode: mode,
+        })
+      }
+      success('Behavioral mode updated')
+      await loadPolicies()
+    } catch (err: any) {
+      const message = err?.response?.data || err?.message || 'Failed to update behavioral mode'
+      error(typeof message === 'string' ? message : 'Failed to update behavioral mode')
+    }
+  }
+
   const handleSubmit = async () => {
     // Validate form
     if (!formData.host || !formData.host.trim()) {
@@ -115,6 +140,7 @@ export default function PoliciesPage() {
         killswitch_required: false,
         gatekeeper_required: false,
         notes: '',
+        behavioral_mode: 'shadow',
       })
       await loadPolicies()
     } catch (err: any) {
@@ -205,6 +231,7 @@ export default function PoliciesPage() {
                     <thead className="sticky top-0 z-10 bg-card">
                       <tr className="border-b">
                         <th className="text-left p-4 font-semibold bg-card">Host</th>
+                        <th className="text-left p-4 font-semibold bg-card">Behavioral mode</th>
                         <th className="text-left p-4 font-semibold bg-card">Managed</th>
                         <th className="text-left p-4 font-semibold bg-card">Killswitch</th>
                         <th className="text-left p-4 font-semibold bg-card">Gatekeeper</th>
@@ -218,6 +245,17 @@ export default function PoliciesPage() {
                         return (
                           <tr key={policy.id} className="border-b hover:bg-accent/50">
                             <td className="p-4 font-mono text-sm">{policy.host}</td>
+                            <td className="p-4">
+                              <Select
+                                aria-label={`Behavioral mode for ${policy.host}`}
+                                value={policy.behavioral_mode || 'shadow'}
+                                onChange={(e) => handleModeChange(policy, e.target.value as BehavioralMode)}
+                              >
+                                <option value="shadow">Shadow</option>
+                                <option value="enforce">Enforce</option>
+                                <option value="disabled">Disabled</option>
+                              </Select>
+                            </td>
                             <td className="p-4">
                               {isManaged ? (
                                 <div className="flex flex-col gap-1">
@@ -316,6 +354,20 @@ export default function PoliciesPage() {
                         <TableCardRow
                           label="Host"
                           value={<span className="font-mono text-sm">{policy.host}</span>}
+                        />
+                        <TableCardRow
+                          label="Behavioral mode"
+                          value={
+                            <Select
+                              aria-label={`Behavioral mode for ${policy.host}`}
+                              value={policy.behavioral_mode || 'shadow'}
+                              onChange={(e) => handleModeChange(policy, e.target.value as BehavioralMode)}
+                            >
+                              <option value="shadow">Shadow</option>
+                              <option value="enforce">Enforce</option>
+                              <option value="disabled">Disabled</option>
+                            </Select>
+                          }
                         />
                         <TableCardRow
                           label="Managed"
@@ -509,6 +561,17 @@ export default function PoliciesPage() {
                 placeholder="example.com"
                 disabled={!!editingPolicy}
               />
+            </div>
+            <div>
+              <Select
+                label="Behavioral mode"
+                value={formData.behavioral_mode || 'shadow'}
+                onChange={(e) => setFormData({ ...formData, behavioral_mode: e.target.value as BehavioralMode })}
+              >
+                <option value="shadow">Shadow</option>
+                <option value="enforce">Enforce</option>
+                <option value="disabled">Disabled</option>
+              </Select>
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2">

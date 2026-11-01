@@ -57,10 +57,23 @@ func (m *mockStore) Update(id int64, policy *store.HostPolicy) (*store.HostPolic
 			p.KillswitchRequired = policy.KillswitchRequired
 			p.GatekeeperRequired = policy.GatekeeperRequired
 			p.Notes = policy.Notes
+			store.CopyBehavioralFields(p, policy)
 			return p, nil
 		}
 	}
 	return nil, nil
+}
+
+func (m *mockStore) GetManagedByPack(packName string) ([]*store.HostPolicy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*store.HostPolicy
+	for _, p := range m.policies {
+		if p.Managed && p.ManagedPack != nil && *p.ManagedPack == packName {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 func (m *mockStore) Delete(id int64) error {
@@ -91,9 +104,9 @@ func TestCache_Get(t *testing.T) {
 
 	// Create a policy in store
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	mockStore.Create(policy)
 
@@ -142,9 +155,9 @@ func TestCache_TTL_Expiration(t *testing.T) {
 
 	// Create a policy
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	mockStore.Create(policy)
 
@@ -159,9 +172,9 @@ func TestCache_TTL_Expiration(t *testing.T) {
 
 	// Update policy in store
 	updated := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	mockStore.Update(1, updated)
 
@@ -184,9 +197,9 @@ func TestCache_Invalidate(t *testing.T) {
 
 	// Create and cache a policy
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	mockStore.Create(policy)
 	cache.Get("example.com")
@@ -196,9 +209,9 @@ func TestCache_Invalidate(t *testing.T) {
 
 	// Update policy in store
 	updated := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	mockStore.Update(1, updated)
 
@@ -222,9 +235,9 @@ func TestCache_Concurrency(t *testing.T) {
 	// Create multiple policies
 	for i := 0; i < 10; i++ {
 		policy := &store.HostPolicy{
-			Host:                "example.com",
-			KillswitchRequired:  true,
-			GatekeeperRequired:  false,
+			Host:               "example.com",
+			KillswitchRequired: true,
+			GatekeeperRequired: false,
 		}
 		mockStore.Create(policy)
 	}
@@ -255,9 +268,9 @@ func TestCache_GetAll(t *testing.T) {
 	hosts := []string{"example.com", "test.com", "demo.com"}
 	for _, host := range hosts {
 		policy := &store.HostPolicy{
-			Host:                host,
-			KillswitchRequired:  true,
-			GatekeeperRequired:  false,
+			Host:               host,
+			KillswitchRequired: true,
+			GatekeeperRequired: false,
 		}
 		mockStore.Create(policy)
 	}
@@ -269,5 +282,46 @@ func TestCache_GetAll(t *testing.T) {
 
 	if len(policies) != len(hosts) {
 		t.Errorf("expected %d policies, got %d", len(hosts), len(policies))
+	}
+}
+
+func TestCache_ServesBehavioralFields(t *testing.T) {
+	mockStore := newMockStore()
+	cache := NewCache(mockStore, 1*time.Minute)
+
+	capacity := 12
+	mockStore.Create(&store.HostPolicy{
+		Host:               "example.com",
+		KillswitchRequired: true,
+		BehavioralMode:     "enforce",
+		Capacity:           &capacity,
+	})
+
+	found, err := cache.Get("example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if found == nil {
+		t.Fatal("expected policy")
+	}
+	if found.BehavioralMode != "enforce" {
+		t.Fatalf("mode = %q", found.BehavioralMode)
+	}
+	if found.Capacity == nil || *found.Capacity != 12 {
+		t.Fatalf("capacity = %v", found.Capacity)
+	}
+	if found.LeakNum != nil || found.CooldownS != nil {
+		t.Fatal("unset overrides were filled in the cache")
+	}
+	if !found.KillswitchRequired {
+		t.Fatal("cache dropped killswitch_required")
+	}
+
+	missing, err := cache.Get("pickem.example")
+	if err != nil {
+		t.Fatalf("missing host: %v", err)
+	}
+	if missing != nil {
+		t.Fatal("missing host must stay nil")
 	}
 }

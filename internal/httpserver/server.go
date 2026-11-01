@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/domostack/arbiter/internal/arbiter"
 	"github.com/domostack/arbiter/internal/config"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
 	"github.com/domostack/arbiter/internal/telemetry"
 	"github.com/domostack/arbiter/internal/telemetry/query"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/rs/zerolog"
 )
 
@@ -54,6 +54,9 @@ func NewServer(
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/check", handlers.HandleCheck)
+		// Read-only behavioral snapshot for the evaluator on this same listener.
+		// Not an Nginx location. Production bind is 127.0.0.1:9191.
+		r.Get("/behavioral-policy", handlers.HandleBehavioralPolicy)
 		r.Get("/policies", handlers.HandleListPolicies)
 		r.Post("/policies", handlers.HandleCreatePolicy)
 		r.Get("/policies/{id}", handlers.HandleGetPolicy)
@@ -81,16 +84,16 @@ func NewServer(
 			})
 			r.Route("/telemetry", func(r chi.Router) {
 				r.Use(TelemetryRateLimiter(10, 20, telemetryAPICfg.TrustProxyHeaders, logger))
-			r.Get("/hosts/{host}/top-ips", th.HandleTopIPs)
-			r.Get("/hosts/{host}/ips/{ip}/top-paths", th.HandleTopPaths)
-			r.Get("/hosts/{host}/summary", th.HandleSummary)
+				r.Get("/hosts/{host}/top-ips", th.HandleTopIPs)
+				r.Get("/hosts/{host}/ips/{ip}/top-paths", th.HandleTopPaths)
+				r.Get("/hosts/{host}/summary", th.HandleSummary)
 
-			// Overview endpoints (Phase 3.5)
-			r.Get("/overview/top-hosts", th.HandleOverviewTopHosts)
-			r.Get("/overview/suspicious-scanners", th.HandleOverviewSuspiciousScanners)
-			r.Get("/overview/suspicious-sprayers", th.HandleOverviewSuspiciousSprayers)
-			r.Get("/overview/suspicious-flooders", th.HandleOverviewSuspiciousFlooders)
-			r.Get("/overview/config", th.HandleOverviewConfig)
+				// Overview endpoints (Phase 3.5)
+				r.Get("/overview/top-hosts", th.HandleOverviewTopHosts)
+				r.Get("/overview/suspicious-scanners", th.HandleOverviewSuspiciousScanners)
+				r.Get("/overview/suspicious-sprayers", th.HandleOverviewSuspiciousSprayers)
+				r.Get("/overview/suspicious-flooders", th.HandleOverviewSuspiciousFlooders)
+				r.Get("/overview/config", th.HandleOverviewConfig)
 			})
 		}
 	})

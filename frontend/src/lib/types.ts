@@ -1,9 +1,12 @@
+export type BehavioralMode = 'shadow' | 'enforce' | 'disabled'
+
 export interface HostPolicy {
   id: number
   host: string
   killswitch_required: boolean
   gatekeeper_required: boolean
   notes?: string | null
+  behavioral_mode?: BehavioralMode
   created_at: string
   updated_at: string
   managed?: boolean
@@ -31,6 +34,7 @@ export interface CreatePolicyRequest {
   killswitch_required: boolean
   gatekeeper_required: boolean
   notes?: string | null
+  behavioral_mode?: BehavioralMode
 }
 
 export interface TestCheckResponse {

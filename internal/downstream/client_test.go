@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestClient_CheckKillswitch_Allow(t *testing.T) {
@@ -19,13 +20,13 @@ func TestClient_CheckKillswitch_Allow(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(server.URL, "http://localhost:3000", 1000, 1000)
+	client := NewClient(server.URL, "http://localhost:3000", time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
 		"X-Original-Uri":    "/path",
 		"X-Original-Method": "GET",
-		"X-Auth-Trace":       "test-trace",
+		"X-Auth-Trace":      "test-trace",
 	}
 
 	resp, err := client.CheckKillswitch(context.Background(), headers)
@@ -48,7 +49,7 @@ func TestClient_CheckKillswitch_Block(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(server.URL, "http://localhost:3000", 1000, 1000)
+	client := NewClient(server.URL, "http://localhost:3000", time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -90,7 +91,7 @@ func TestClient_AuthorizeGatekeeper_Allow(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient("http://localhost:9090", server.URL, 1000, 1000)
+	client := NewClient("http://localhost:9090", server.URL, time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -142,7 +143,7 @@ func TestClient_AuthorizeGatekeeper_ServiceIdentity(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient("http://localhost:9090", server.URL, 1000, 1000)
+	client := NewClient("http://localhost:9090", server.URL, time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -183,7 +184,7 @@ func TestClient_AuthorizeGatekeeper_Unauth(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient("http://localhost:9090", server.URL, 1000, 1000)
+	client := NewClient("http://localhost:9090", server.URL, time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -207,7 +208,7 @@ func TestClient_AuthorizeGatekeeper_Forbid(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient("http://localhost:9090", server.URL, 1000, 1000)
+	client := NewClient("http://localhost:9090", server.URL, time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -238,7 +239,7 @@ func TestClient_HeaderForwarding(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(server.URL, "http://localhost:3000", 1000, 1000)
+	client := NewClient(server.URL, "http://localhost:3000", time.Second, time.Second)
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
@@ -277,7 +278,7 @@ func TestClient_HeaderForwarding_PolicyHost(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(server.URL, "http://localhost:3000", 1000, 1000)
+	client := NewClient(server.URL, "http://localhost:3000", time.Second, time.Second)
 
 	// Simulate what the engine sends: normalized policy host as X-Original-Host
 	headers := map[string]string{
@@ -312,7 +313,7 @@ func TestClient_AuthorizeGatekeeper_PolicyHost(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient("http://localhost:9090", server.URL, 1000, 1000)
+	client := NewClient("http://localhost:9090", server.URL, time.Second, time.Second)
 
 	// Simulate what the engine sends: normalized policy host as X-Original-Host
 	headers := map[string]string{

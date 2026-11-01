@@ -2,18 +2,20 @@ package httpserver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/domostack/arbiter/internal/arbiter"
 	"github.com/domostack/arbiter/internal/health"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
 	"github.com/domostack/arbiter/internal/telemetry"
+	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog"
 )
 
@@ -178,6 +180,9 @@ func (h *Handlers) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
+	if policies == nil {
+		policies = []*store.HostPolicy{}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(policies)
@@ -203,6 +208,10 @@ func (h *Handlers) HandleCreatePolicy(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error().Err(err).Msg("failed to create policy")
 		if strings.Contains(err.Error(), "UNIQUE constraint") {
 			http.Error(w, "Policy already exists for this host", http.StatusConflict)
+			return
+		}
+		if errors.Is(err, store.ErrUnknownBehavioralMode) || errors.Is(err, store.ErrInvalidBehavioralOverride) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -263,8 +272,24 @@ func (h *Handlers) HandleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enforce immutability for managed policies
-	if existing.Managed {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	_, hasHost := raw["host"]
+	_, hasKillswitch := raw["killswitch_required"]
+	_, hasGatekeeper := raw["gatekeeper_required"]
+	_, hasNotes := raw["notes"]
+	_, hasMode := raw["behavioral_mode"]
+	packFields := hasHost || hasKillswitch || hasGatekeeper || hasNotes
+
+	if existing.Managed && packFields {
 		packName := "unknown"
 		if existing.ManagedPack != nil {
 			packName = *existing.ManagedPack
@@ -273,23 +298,46 @@ func (h *Handlers) HandleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if hasMode && !packFields {
+		var mode string
+		if err := json.Unmarshal(raw["behavioral_mode"], &mode); err != nil {
+			http.Error(w, "Invalid request body", http.StatusBadRequest)
+			return
+		}
+		updated, err := h.updateBehavioralMode(id, mode)
+		if err != nil {
+			h.writePolicyUpdateError(w, err)
+			return
+		}
+		h.cache.Invalidate()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(updated)
+		return
+	}
+
 	var policy store.HostPolicy
-	if err := json.NewDecoder(r.Body).Decode(&policy); err != nil {
+	if err := json.Unmarshal(body, &policy); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	// Validate host
 	policy.Host = strings.ToLower(strings.TrimSpace(policy.Host))
 	if policy.Host == "" {
 		http.Error(w, "Host is required", http.StatusBadRequest)
 		return
 	}
 
+	// Overrides are not on this body. Keep the stored numbers.
+	// Mode is taken from the body when the field is present.
+	submittedMode := policy.BehavioralMode
+	store.CopyBehavioralFields(&policy, existing)
+	if hasMode {
+		policy.BehavioralMode = submittedMode
+	}
+
 	updated, err := h.store.Update(id, &policy)
 	if err != nil {
-		h.logger.Error().Err(err).Msg("failed to update policy")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		h.writePolicyUpdateError(w, err)
 		return
 	}
 
@@ -298,6 +346,23 @@ func (h *Handlers) HandleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(updated)
+}
+
+func (h *Handlers) updateBehavioralMode(id int64, mode string) (*store.HostPolicy, error) {
+	sqlite, ok := h.store.(*store.SQLiteStore)
+	if !ok {
+		return nil, fmt.Errorf("store cannot update behavioral mode")
+	}
+	return sqlite.UpdateBehavioralMode(id, mode)
+}
+
+func (h *Handlers) writePolicyUpdateError(w http.ResponseWriter, err error) {
+	h.logger.Error().Err(err).Msg("failed to update policy")
+	if errors.Is(err, store.ErrUnknownBehavioralMode) || errors.Is(err, store.ErrInvalidBehavioralOverride) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Error(w, "Internal server error", http.StatusInternalServerError)
 }
 
 // HandleDeletePolicy handles DELETE /api/v1/policies/{id}
@@ -364,23 +429,23 @@ func (h *Handlers) HandleEffective(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type EffectivePolicy struct {
-		Host                string `json:"host"`
-		KillswitchRequired  bool   `json:"killswitch_required"`
-		GatekeeperRequired  bool   `json:"gatekeeper_required"`
-		Source              string `json:"source"`
-		ForcedKillswitch    bool   `json:"forced_killswitch"`
-		ForcedGatekeeper    bool   `json:"forced_gatekeeper"`
+		Host                 string `json:"host"`
+		KillswitchRequired   bool   `json:"killswitch_required"`
+		GatekeeperRequired   bool   `json:"gatekeeper_required"`
+		Source               string `json:"source"`
+		ForcedKillswitch     bool   `json:"forced_killswitch"`
+		ForcedGatekeeper     bool   `json:"forced_gatekeeper"`
 		KillswitchPublicHost string `json:"killswitch_public_host,omitempty"`
 		GatekeeperPublicHost string `json:"gatekeeper_public_host,omitempty"`
 	}
 
 	effective := EffectivePolicy{
-		Host:                hostLower,
-		KillswitchRequired:  false,
-		GatekeeperRequired:  false,
-		Source:              "none",
-		ForcedKillswitch:    false,
-		ForcedGatekeeper:    false,
+		Host:               hostLower,
+		KillswitchRequired: false,
+		GatekeeperRequired: false,
+		Source:             "none",
+		ForcedKillswitch:   false,
+		ForcedGatekeeper:   false,
 	}
 
 	if policy != nil {
@@ -476,12 +541,12 @@ func (h *Handlers) HandleTestCheck(w http.ResponseWriter, r *http.Request) {
 			"source":                "none",
 			"policy":                "none",
 			"trace_id":              "",
-			"normalized":           map[string]string{"host": "", "method": "", "uri": ""},
+			"normalized":            map[string]string{"host": "", "method": "", "uri": ""},
 			"latency_ms":            0.0,
 			"total_latency_ms":      0.0,
 			"killswitch_latency_ms": 0.0,
 			"gatekeeper_latency_ms": 0.0,
-			"nginx_headers":        nginxHeaders,
+			"nginx_headers":         nginxHeaders,
 		})
 		return
 	}
@@ -504,12 +569,12 @@ func (h *Handlers) HandleTestCheck(w http.ResponseWriter, r *http.Request) {
 			"source":                "none",
 			"policy":                "none",
 			"trace_id":              "",
-			"normalized":           map[string]string{"host": "", "method": "", "uri": ""},
+			"normalized":            map[string]string{"host": "", "method": "", "uri": ""},
 			"latency_ms":            0.0,
 			"total_latency_ms":      0.0,
 			"killswitch_latency_ms": 0.0,
 			"gatekeeper_latency_ms": 0.0,
-			"nginx_headers":        nginxHeaders,
+			"nginx_headers":         nginxHeaders,
 		})
 		return
 	}
@@ -554,13 +619,13 @@ func (h *Handlers) HandleTestCheck(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"decision":              "error",
-			"status":                500,
-			"reason":                fmt.Sprintf("Decision engine error: %v", err),
-			"source":                "none",
-			"policy":                "none",
-			"trace_id":              "",
-			"normalized":           map[string]string{
+			"decision": "error",
+			"status":   500,
+			"reason":   fmt.Sprintf("Decision engine error: %v", err),
+			"source":   "none",
+			"policy":   "none",
+			"trace_id": "",
+			"normalized": map[string]string{
 				"host":   headers["X-Original-Host"],
 				"method": headers["X-Original-Method"],
 				"uri":    headers["X-Original-Uri"],
@@ -569,28 +634,28 @@ func (h *Handlers) HandleTestCheck(w http.ResponseWriter, r *http.Request) {
 			"total_latency_ms":      latencyMs,
 			"killswitch_latency_ms": 0.0,
 			"gatekeeper_latency_ms": 0.0,
-			"nginx_headers":        nginxHeaders,
+			"nginx_headers":         nginxHeaders,
 		})
 		return
 	}
 
 	// Build response with decision details
 	response := map[string]interface{}{
-		"decision":   decision.Decision,
-		"status":     decision.Status,
-		"reason":     decision.Reason,
-		"source":     decision.Source,
-		"policy":     decision.Policy,
-		"trace_id":   decision.TraceID,
+		"decision": decision.Decision,
+		"status":   decision.Status,
+		"reason":   decision.Reason,
+		"source":   decision.Source,
+		"policy":   decision.Policy,
+		"trace_id": decision.TraceID,
 		"normalized": map[string]string{
 			"host":   headers["X-Original-Host"],
 			"method": headers["X-Original-Method"],
 			"uri":    headers["X-Original-Uri"],
 		},
-		"latency_ms":              decision.TotalLatencyMs,
-		"total_latency_ms":        decision.TotalLatencyMs,
-		"killswitch_latency_ms":   decision.KillswitchLatencyMs,
-		"gatekeeper_latency_ms":   decision.GatekeeperLatencyMs,
+		"latency_ms":            decision.TotalLatencyMs,
+		"total_latency_ms":      decision.TotalLatencyMs,
+		"killswitch_latency_ms": decision.KillswitchLatencyMs,
+		"gatekeeper_latency_ms": decision.GatekeeperLatencyMs,
 	}
 
 	// Build all headers that would be sent back to NGINX (matching HandleCheck behavior)

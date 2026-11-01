@@ -5,21 +5,34 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/domostack/arbiter/internal/downstream"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
 )
 
+// mockCache is a store.Store plus the real policy cache. NewEngine requires
+// *policycache.Cache, so the tests put rows in policies and read them through cache.
 type mockCache struct {
 	policies map[string]*store.HostPolicy
+	cache    *policycache.Cache
 }
 
-func (m *mockCache) Get(host string) (*store.HostPolicy, error) {
+func (m *mockCache) GetByHost(host string) (*store.HostPolicy, error) {
 	return m.policies[host], nil
 }
 
-func (m *mockCache) GetAll() ([]*store.HostPolicy, error) {
+func (m *mockCache) GetByID(id int64) (*store.HostPolicy, error) {
+	for _, p := range m.policies {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *mockCache) List() ([]*store.HostPolicy, error) {
 	policies := make([]*store.HostPolicy, 0, len(m.policies))
 	for _, p := range m.policies {
 		policies = append(policies, p)
@@ -27,24 +40,62 @@ func (m *mockCache) GetAll() ([]*store.HostPolicy, error) {
 	return policies, nil
 }
 
-func (m *mockCache) Invalidate() {}
+func (m *mockCache) Create(policy *store.HostPolicy) (*store.HostPolicy, error) {
+	m.policies[policy.Host] = policy
+	return policy, nil
+}
+
+func (m *mockCache) Update(id int64, policy *store.HostPolicy) (*store.HostPolicy, error) {
+	for host, p := range m.policies {
+		if p.ID == id {
+			delete(m.policies, host)
+			m.policies[policy.Host] = policy
+			return policy, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *mockCache) Delete(id int64) error {
+	for host, p := range m.policies {
+		if p.ID == id {
+			delete(m.policies, host)
+			return nil
+		}
+	}
+	return nil
+}
+
+func (m *mockCache) GetManagedByPack(packName string) ([]*store.HostPolicy, error) {
+	var out []*store.HostPolicy
+	for _, p := range m.policies {
+		if p.Managed && p.ManagedPack != nil && *p.ManagedPack == packName {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockCache) Close() error { return nil }
 
 func newMockCache() *mockCache {
-	return &mockCache{
+	m := &mockCache{
 		policies: make(map[string]*store.HostPolicy),
 	}
+	m.cache = policycache.NewCache(m, time.Hour)
+	return m
 }
 
 func TestEngine_Check_NoPolicy(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "killswitch.example.com", "gatekeeper.example.com")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "killswitch.example.com", "gatekeeper.example.com")
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
-		"X-Original-Uri":     "/path",
-		"X-Original-Method":  "GET",
-		"X-Request-Id":       "test-request-id",
+		"X-Original-Uri":    "/path",
+		"X-Original-Method": "GET",
+		"X-Request-Id":      "test-request-id",
 	}
 
 	decision, err := engine.Check(context.Background(), headers)
@@ -68,8 +119,8 @@ func TestEngine_Check_NoPolicy(t *testing.T) {
 
 func TestEngine_Check_MissingHeaders(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	headers := map[string]string{
 		"X-Original-Host": "example.com",
@@ -94,8 +145,8 @@ func TestEngine_Check_MissingHeaders(t *testing.T) {
 
 func TestEngine_Check_MissingHostHeaders(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	headers := map[string]string{
 		// Missing both X-Original-Host and X-Policy-Host
@@ -124,21 +175,28 @@ func TestEngine_Check_MissingHostHeaders(t *testing.T) {
 }
 
 func TestEngine_Check_ForcedConstraints(t *testing.T) {
+	gkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gkServer.Close()
+
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "killswitch.example.com", "gatekeeper.example.com")
+	// Killswitch is forced off for its own public host. Point it at a closed port
+	// so a call would fail. Gatekeeper stays required and must answer.
+	client := downstream.NewClient("http://127.0.0.1:1", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "killswitch.example.com", "gatekeeper.example.com")
 
 	// Create a policy that requires both checks
 	policy := &store.HostPolicy{
-		Host:                "killswitch.example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  true,
+		Host:               "killswitch.example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: true,
 	}
 	cache.policies["killswitch.example.com"] = policy
 
 	headers := map[string]string{
 		"X-Original-Host":   "killswitch.example.com",
-		"X-Original-Uri":     "/path",
+		"X-Original-Uri":    "/path",
 		"X-Original-Method": "GET",
 	}
 
@@ -165,13 +223,13 @@ func TestEngine_Check_KillswitchOnly_Allow(t *testing.T) {
 	defer ksServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient(ksServer.URL, "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient(ksServer.URL, "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	cache.policies["example.com"] = policy
 
@@ -205,13 +263,13 @@ func TestEngine_Check_KillswitchOnly_Block(t *testing.T) {
 	defer ksServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient(ksServer.URL, "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient(ksServer.URL, "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: false,
 	}
 	cache.policies["example.com"] = policy
 
@@ -245,13 +303,13 @@ func TestEngine_Check_GatekeeperOnly_Unauth(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	cache.policies["example.com"] = policy
 
@@ -282,13 +340,13 @@ func TestEngine_Check_GatekeeperOnly_Forbid(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	cache.policies["example.com"] = policy
 
@@ -325,13 +383,13 @@ func TestEngine_Check_GatekeeperOnly_Allow(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: true,
 	}
 	cache.policies["example.com"] = policy
 
@@ -386,8 +444,8 @@ func TestEngine_Check_GatekeeperOnly_ServiceIdentity(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
 		Host:               "example.com",
@@ -437,8 +495,8 @@ func TestEngine_Check_GatekeeperOnly_ForwardsOriginalContentType(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
 		Host:               "example.com",
@@ -448,11 +506,11 @@ func TestEngine_Check_GatekeeperOnly_ForwardsOriginalContentType(t *testing.T) {
 	cache.policies["example.com"] = policy
 
 	headers := map[string]string{
-		"X-Original-Host":          "example.com",
-		"X-Original-Uri":           "/api/v1/service_tokens",
-		"X-Original-Method":        "POST",
-		"X-Original-Content-Type":  "application/json; charset=utf-8",
-		"Authorization":            "Bearer bootstrap-token",
+		"X-Original-Host":         "example.com",
+		"X-Original-Uri":          "/api/v1/service_tokens",
+		"X-Original-Method":       "POST",
+		"X-Original-Content-Type": "application/json; charset=utf-8",
+		"Authorization":           "Bearer bootstrap-token",
 	}
 
 	decision, err := engine.Check(context.Background(), headers)
@@ -483,13 +541,13 @@ func TestEngine_Check_BothChecks(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient(ksServer.URL, gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient(ksServer.URL, gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: true,
 	}
 	cache.policies["example.com"] = policy
 
@@ -531,13 +589,13 @@ func TestEngine_Check_KillswitchBlock_NoGatekeeperCall(t *testing.T) {
 	defer gkServer.Close()
 
 	cache := newMockCache()
-	client := downstream.NewClient(ksServer.URL, gkServer.URL, 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient(ksServer.URL, gkServer.URL, time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  true,
-		GatekeeperRequired:  true,
+		Host:               "example.com",
+		KillswitchRequired: true,
+		GatekeeperRequired: true,
 	}
 	cache.policies["example.com"] = policy
 
@@ -562,13 +620,13 @@ func TestEngine_Check_KillswitchBlock_NoGatekeeperCall(t *testing.T) {
 
 func TestEngine_Check_TraceID_Generation(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	headers := map[string]string{
 		"X-Original-Host":   "example.com",
-		"X-Original-Uri":     "/path",
-		"X-Original-Method":  "GET",
+		"X-Original-Uri":    "/path",
+		"X-Original-Method": "GET",
 		// No X-Request-Id
 	}
 
@@ -587,14 +645,14 @@ func TestEngine_Check_TraceID_Generation(t *testing.T) {
 
 func TestEngine_Check_PolicyHost(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	// Create policy for policy-host.com
 	policy := &store.HostPolicy{
-		Host:                "policy-host.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  false,
+		Host:               "policy-host.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: false,
 	}
 	cache.policies["policy-host.com"] = policy
 
@@ -621,14 +679,14 @@ func TestEngine_Check_PolicyHost(t *testing.T) {
 
 func TestEngine_Check_PolicyHost_NormalizeWWW(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	// Create policy for example.com (without www.)
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: false,
 	}
 	cache.policies["example.com"] = policy
 
@@ -660,14 +718,14 @@ func TestEngine_Check_PolicyHost_NormalizeWWW(t *testing.T) {
 
 func TestEngine_Check_PolicyHost_NormalizeWWW_CaseInsensitive(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	// Create policy for example.com (without www.)
 	policy := &store.HostPolicy{
-		Host:                "example.com",
-		KillswitchRequired:  false,
-		GatekeeperRequired:  false,
+		Host:               "example.com",
+		KillswitchRequired: false,
+		GatekeeperRequired: false,
 	}
 	cache.policies["example.com"] = policy
 
@@ -699,12 +757,12 @@ func TestEngine_Check_PolicyHost_NormalizeWWW_CaseInsensitive(t *testing.T) {
 
 func TestBuildKillswitchHeaders_ForwardsCfIPCountry(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	h := engine.buildKillswitchHeaders(map[string]string{
 		"X-Original-Host":   "ex.com",
-		"X-Original-Uri":      "/",
+		"X-Original-Uri":    "/",
 		"X-Original-Method": "GET",
 		"Cf-Ipcountry":      "US",
 	}, "trace-1")
@@ -715,8 +773,8 @@ func TestBuildKillswitchHeaders_ForwardsCfIPCountry(t *testing.T) {
 
 func TestBuildKillswitchHeaders_OmitsEmptyCfIPCountry(t *testing.T) {
 	cache := newMockCache()
-	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", 1000, 1000)
-	engine := NewEngine(cache, client, "", "")
+	client := downstream.NewClient("http://localhost:9090", "http://localhost:3000", time.Second, time.Second)
+	engine := NewEngine(cache.cache, client, "", "")
 
 	h := engine.buildKillswitchHeaders(map[string]string{
 		"X-Original-Host":   "ex.com",

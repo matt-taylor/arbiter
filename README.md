@@ -100,6 +100,7 @@ GATEKEEPER_BASE_URL=http://127.0.0.1:3000 \
 The database is automatically migrated on startup. Migrations include:
 - `000001_create_host_policies.up.sql` - Creates the `host_policies` table
 - `000002_add_managed_fields_to_host_policies.up.sql` - Adds managed policy metadata fields
+- `000003_add_behavioral_fields_to_host_policies.up.sql` - Adds behavioral mode and optional numeric overrides. A missing mode is Shadow. Unset numbers are not filled with detector defaults.
 
 ## API Endpoints
 
@@ -107,7 +108,11 @@ The database is automatically migrated on startup. Migrations include:
 
 #### `GET /api/v1/check`
 
-Core decision endpoint for NGINX `auth_request`.
+Core decision endpoint for NGINX `auth_request`. Behavioral mode is not an input to this decision.
+
+#### `GET /api/v1/behavioral-policy`
+
+Read-only snapshot for the evaluator on the same listener as `/api/v1/check`. Production calls it at `http://127.0.0.1:9191/api/v1/behavioral-policy`. It is not an Nginx location. The JSON is `v` and `hosts` only. It does not include Killswitch, Gatekeeper, notes, or secrets. A missing host is absent from `hosts` and means Shadow.
 
 **Required Headers:**
 - `X-Original-Host` - Hostname (lowercase)
@@ -562,6 +567,7 @@ Arbiter uses an in-memory cache for host policies with the following characteris
 - **Invalidate-on-Write**: Cache is invalidated after any policy create/update/delete
 - **Thread-Safe**: Uses atomic pointer swaps to ensure readers never see partial state
 - **Single-Flight**: Only one goroutine reloads from the database at a time
+- **Behavioral mode**: A host with no behavioral value remains Shadow. Pack apply does not set that value and does not clear a mode or numeric override already stored on the row. A pack apply is followed by an Arbiter restart before the running process is guaranteed to serve the new rows. `CACHE_TTL_SECONDS` is not the behavioral invalidation knob.
 
 ## Error Handling
 

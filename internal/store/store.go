@@ -11,20 +11,29 @@ import (
 
 // HostPolicy represents a host policy in the database
 type HostPolicy struct {
-	ID                  int64   `json:"id"`
-	Host                string  `json:"host"`
-	KillswitchRequired  bool    `json:"killswitch_required"`
-	GatekeeperRequired  bool    `json:"gatekeeper_required"`
-	Notes               *string `json:"notes,omitempty"`
-	CreatedAt           string  `json:"created_at"`
-	UpdatedAt           string  `json:"updated_at"`
-	Managed             bool    `json:"managed"`
-	ManagedPack         *string `json:"managed_pack,omitempty"`
-	ManagedKey          *string `json:"managed_key,omitempty"`
-	ManagedVersion      *int    `json:"managed_version,omitempty"`
-	ManagedName         *string `json:"managed_name,omitempty"`
-	ManagedDescription  *string `json:"managed_description,omitempty"`
-	ManagedAt           *string `json:"managed_at,omitempty"`
+	ID                 int64   `json:"id"`
+	Host               string  `json:"host"`
+	KillswitchRequired bool    `json:"killswitch_required"`
+	GatekeeperRequired bool    `json:"gatekeeper_required"`
+	Notes              *string `json:"notes,omitempty"`
+	CreatedAt          string  `json:"created_at"`
+	UpdatedAt          string  `json:"updated_at"`
+	Managed            bool    `json:"managed"`
+	ManagedPack        *string `json:"managed_pack,omitempty"`
+	ManagedKey         *string `json:"managed_key,omitempty"`
+	ManagedVersion     *int    `json:"managed_version,omitempty"`
+	ManagedName        *string `json:"managed_name,omitempty"`
+	ManagedDescription *string `json:"managed_description,omitempty"`
+	ManagedAt          *string `json:"managed_at,omitempty"`
+	// Numeric overrides stay off the policy JSON. Mode is the operator control.
+	BehavioralMode         string  `json:"behavioral_mode"`
+	Capacity               *int    `json:"-"`
+	LeakNum                *int    `json:"-"`
+	LeakDen                *int    `json:"-"`
+	DistinctPathRetentionS *int    `json:"-"`
+	CooldownS              *[4]int `json:"-"`
+	YellowPairWindowS      *int    `json:"-"`
+	YellowQuietS           *int    `json:"-"`
 }
 
 // Store defines the interface for policy storage operations
@@ -88,151 +97,44 @@ func (s *SQLiteStore) GetByHost(host string) (*HostPolicy, error) {
 // GetByHostTx retrieves a policy by host using an optional transaction
 func (s *SQLiteStore) GetByHostTx(tx *sql.Tx, host string) (*HostPolicy, error) {
 	host = strings.ToLower(host)
-	var policy HostPolicy
-	var notes sql.NullString
-	var managed sql.NullInt64
-	var managedPack, managedKey, managedName, managedDescription, managedAt sql.NullString
-	var managedVersion sql.NullInt64
+	query := "SELECT " + hostPolicySelectColumns + " FROM host_policies WHERE LOWER(host) = ?"
 
-	query := "SELECT id, host, killswitch_required, gatekeeper_required, notes, created_at, updated_at, managed, managed_pack, managed_key, managed_version, managed_name, managed_description, managed_at FROM host_policies WHERE LOWER(host) = ?"
-
-	var err error
+	var scanner policyScanner
 	if tx != nil {
-		err = tx.QueryRow(query, host).Scan(
-			&policy.ID,
-			&policy.Host,
-			&policy.KillswitchRequired,
-			&policy.GatekeeperRequired,
-			&notes,
-			&policy.CreatedAt,
-			&policy.UpdatedAt,
-			&managed,
-			&managedPack,
-			&managedKey,
-			&managedVersion,
-			&managedName,
-			&managedDescription,
-			&managedAt,
-		)
+		scanner = tx.QueryRow(query, host)
 	} else {
-		err = s.db.QueryRow(query, host).Scan(
-			&policy.ID,
-			&policy.Host,
-			&policy.KillswitchRequired,
-			&policy.GatekeeperRequired,
-			&notes,
-			&policy.CreatedAt,
-			&policy.UpdatedAt,
-			&managed,
-			&managedPack,
-			&managedKey,
-			&managedVersion,
-			&managedName,
-			&managedDescription,
-			&managedAt,
-		)
+		scanner = s.db.QueryRow(query, host)
 	}
 
+	policy, err := scanHostPolicy(scanner)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get policy by host: %w", err)
 	}
-
-	if notes.Valid {
-		policy.Notes = &notes.String
-	}
-	policy.Managed = managed.Valid && managed.Int64 == 1
-	if managedPack.Valid {
-		policy.ManagedPack = &managedPack.String
-	}
-	if managedKey.Valid {
-		policy.ManagedKey = &managedKey.String
-	}
-	if managedVersion.Valid {
-		v := int(managedVersion.Int64)
-		policy.ManagedVersion = &v
-	}
-	if managedName.Valid {
-		policy.ManagedName = &managedName.String
-	}
-	if managedDescription.Valid {
-		policy.ManagedDescription = &managedDescription.String
-	}
-	if managedAt.Valid {
-		policy.ManagedAt = &managedAt.String
-	}
-
-	return &policy, nil
+	return policy, nil
 }
 
 // GetByID retrieves a policy by ID
 func (s *SQLiteStore) GetByID(id int64) (*HostPolicy, error) {
-	var policy HostPolicy
-	var notes sql.NullString
-	var managed sql.NullInt64
-	var managedPack, managedKey, managedName, managedDescription, managedAt sql.NullString
-	var managedVersion sql.NullInt64
-
-	err := s.db.QueryRow(
-		"SELECT id, host, killswitch_required, gatekeeper_required, notes, created_at, updated_at, managed, managed_pack, managed_key, managed_version, managed_name, managed_description, managed_at FROM host_policies WHERE id = ?",
+	policy, err := scanHostPolicy(s.db.QueryRow(
+		"SELECT "+hostPolicySelectColumns+" FROM host_policies WHERE id = ?",
 		id,
-	).Scan(
-		&policy.ID,
-		&policy.Host,
-		&policy.KillswitchRequired,
-		&policy.GatekeeperRequired,
-		&notes,
-		&policy.CreatedAt,
-		&policy.UpdatedAt,
-		&managed,
-		&managedPack,
-		&managedKey,
-		&managedVersion,
-		&managedName,
-		&managedDescription,
-		&managedAt,
-	)
-
+	))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get policy by id: %w", err)
 	}
-
-	if notes.Valid {
-		policy.Notes = &notes.String
-	}
-	policy.Managed = managed.Valid && managed.Int64 == 1
-	if managedPack.Valid {
-		policy.ManagedPack = &managedPack.String
-	}
-	if managedKey.Valid {
-		policy.ManagedKey = &managedKey.String
-	}
-	if managedVersion.Valid {
-		v := int(managedVersion.Int64)
-		policy.ManagedVersion = &v
-	}
-	if managedName.Valid {
-		policy.ManagedName = &managedName.String
-	}
-	if managedDescription.Valid {
-		policy.ManagedDescription = &managedDescription.String
-	}
-	if managedAt.Valid {
-		policy.ManagedAt = &managedAt.String
-	}
-
-	return &policy, nil
+	return policy, nil
 }
 
 // List retrieves all policies
 func (s *SQLiteStore) List() ([]*HostPolicy, error) {
 	rows, err := s.db.Query(
-		"SELECT id, host, killswitch_required, gatekeeper_required, notes, created_at, updated_at, managed, managed_pack, managed_key, managed_version, managed_name, managed_description, managed_at FROM host_policies ORDER BY host",
+		"SELECT " + hostPolicySelectColumns + " FROM host_policies ORDER BY host",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list policies: %w", err)
@@ -241,56 +143,11 @@ func (s *SQLiteStore) List() ([]*HostPolicy, error) {
 
 	var policies []*HostPolicy
 	for rows.Next() {
-		var policy HostPolicy
-		var notes sql.NullString
-		var managed sql.NullInt64
-		var managedPack, managedKey, managedName, managedDescription, managedAt sql.NullString
-		var managedVersion sql.NullInt64
-
-		if err := rows.Scan(
-			&policy.ID,
-			&policy.Host,
-			&policy.KillswitchRequired,
-			&policy.GatekeeperRequired,
-			&notes,
-			&policy.CreatedAt,
-			&policy.UpdatedAt,
-			&managed,
-			&managedPack,
-			&managedKey,
-			&managedVersion,
-			&managedName,
-			&managedDescription,
-			&managedAt,
-		); err != nil {
+		policy, err := scanHostPolicy(rows)
+		if err != nil {
 			return nil, fmt.Errorf("failed to scan policy: %w", err)
 		}
-
-		if notes.Valid {
-			policy.Notes = &notes.String
-		}
-		policy.Managed = managed.Valid && managed.Int64 == 1
-		if managedPack.Valid {
-			policy.ManagedPack = &managedPack.String
-		}
-		if managedKey.Valid {
-			policy.ManagedKey = &managedKey.String
-		}
-		if managedVersion.Valid {
-			v := int(managedVersion.Int64)
-			policy.ManagedVersion = &v
-		}
-		if managedName.Valid {
-			policy.ManagedName = &managedName.String
-		}
-		if managedDescription.Valid {
-			policy.ManagedDescription = &managedDescription.String
-		}
-		if managedAt.Valid {
-			policy.ManagedAt = &managedAt.String
-		}
-
-		policies = append(policies, &policy)
+		policies = append(policies, policy)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -314,15 +171,27 @@ func (s *SQLiteStore) Create(policy *HostPolicy) (*HostPolicy, error) {
 	if policy.Notes != nil {
 		notes = sql.NullString{String: *policy.Notes, Valid: true}
 	}
+	behavioral, err := behavioralArgs(policy)
+	if err != nil {
+		return nil, err
+	}
 
 	result, err := s.db.Exec(
-		"INSERT INTO host_policies (host, killswitch_required, gatekeeper_required, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+		"INSERT INTO host_policies (host, killswitch_required, gatekeeper_required, notes, created_at, updated_at, behavioral_mode, capacity, leak_num, leak_den, distinct_path_retention_s, cooldown_s, yellow_pair_window_s, yellow_quiet_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		host,
 		policy.KillswitchRequired,
 		policy.GatekeeperRequired,
 		notes,
 		now,
 		now,
+		behavioral.mode,
+		behavioral.capacity,
+		behavioral.leakNum,
+		behavioral.leakDen,
+		behavioral.retention,
+		behavioral.cooldown,
+		behavioral.yellowPair,
+		behavioral.yellowQuiet,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create policy: %w", err)
@@ -350,20 +219,62 @@ func (s *SQLiteStore) Update(id int64, policy *HostPolicy) (*HostPolicy, error) 
 	if policy.Notes != nil {
 		notes = sql.NullString{String: *policy.Notes, Valid: true}
 	}
+	behavioral, err := behavioralArgs(policy)
+	if err != nil {
+		return nil, err
+	}
 
-	_, err := s.db.Exec(
-		"UPDATE host_policies SET host = ?, killswitch_required = ?, gatekeeper_required = ?, notes = ?, updated_at = ? WHERE id = ?",
+	_, err = s.db.Exec(
+		"UPDATE host_policies SET host = ?, killswitch_required = ?, gatekeeper_required = ?, notes = ?, updated_at = ?, behavioral_mode = ?, capacity = ?, leak_num = ?, leak_den = ?, distinct_path_retention_s = ?, cooldown_s = ?, yellow_pair_window_s = ?, yellow_quiet_s = ? WHERE id = ?",
 		host,
 		policy.KillswitchRequired,
 		policy.GatekeeperRequired,
 		notes,
 		now,
+		behavioral.mode,
+		behavioral.capacity,
+		behavioral.leakNum,
+		behavioral.leakDen,
+		behavioral.retention,
+		behavioral.cooldown,
+		behavioral.yellowPair,
+		behavioral.yellowQuiet,
 		id,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update policy: %w", err)
 	}
 
+	return s.GetByID(id)
+}
+
+// UpdateBehavioralMode sets only the behavioral mode. Pack-owned columns stay put.
+// mode must be shadow, enforce, or disabled.
+func (s *SQLiteStore) UpdateBehavioralMode(id int64, mode string) (*HostPolicy, error) {
+	stored, err := modeForStorage(mode)
+	if err != nil {
+		return nil, err
+	}
+	if !stored.Valid {
+		return nil, fmt.Errorf("%w: empty", ErrUnknownBehavioralMode)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	result, err := s.db.Exec(
+		"UPDATE host_policies SET behavioral_mode = ?, updated_at = ? WHERE id = ?",
+		stored,
+		now,
+		id,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to update behavioral mode: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("failed to update behavioral mode: %w", err)
+	}
+	if rows == 0 {
+		return nil, fmt.Errorf("policy not found")
+	}
 	return s.GetByID(id)
 }
 
@@ -393,7 +304,7 @@ func (s *SQLiteStore) GetManagedByPack(packName string) ([]*HostPolicy, error) {
 
 // GetManagedByPackTx retrieves all managed policies for a specific pack using an optional transaction
 func (s *SQLiteStore) GetManagedByPackTx(tx *sql.Tx, packName string) ([]*HostPolicy, error) {
-	query := "SELECT id, host, killswitch_required, gatekeeper_required, notes, created_at, updated_at, managed, managed_pack, managed_key, managed_version, managed_name, managed_description, managed_at FROM host_policies WHERE managed = 1 AND managed_pack = ? ORDER BY host"
+	query := "SELECT " + hostPolicySelectColumns + " FROM host_policies WHERE managed = 1 AND managed_pack = ? ORDER BY host"
 
 	var rows *sql.Rows
 	var err error
@@ -409,56 +320,11 @@ func (s *SQLiteStore) GetManagedByPackTx(tx *sql.Tx, packName string) ([]*HostPo
 
 	var policies []*HostPolicy
 	for rows.Next() {
-		var policy HostPolicy
-		var notes sql.NullString
-		var managed sql.NullInt64
-		var managedPack, managedKey, managedName, managedDescription, managedAt sql.NullString
-		var managedVersion sql.NullInt64
-
-		if err := rows.Scan(
-			&policy.ID,
-			&policy.Host,
-			&policy.KillswitchRequired,
-			&policy.GatekeeperRequired,
-			&notes,
-			&policy.CreatedAt,
-			&policy.UpdatedAt,
-			&managed,
-			&managedPack,
-			&managedKey,
-			&managedVersion,
-			&managedName,
-			&managedDescription,
-			&managedAt,
-		); err != nil {
+		policy, err := scanHostPolicy(rows)
+		if err != nil {
 			return nil, fmt.Errorf("failed to scan policy: %w", err)
 		}
-
-		if notes.Valid {
-			policy.Notes = &notes.String
-		}
-		policy.Managed = managed.Valid && managed.Int64 == 1
-		if managedPack.Valid {
-			policy.ManagedPack = &managedPack.String
-		}
-		if managedKey.Valid {
-			policy.ManagedKey = &managedKey.String
-		}
-		if managedVersion.Valid {
-			v := int(managedVersion.Int64)
-			policy.ManagedVersion = &v
-		}
-		if managedName.Valid {
-			policy.ManagedName = &managedName.String
-		}
-		if managedDescription.Valid {
-			policy.ManagedDescription = &managedDescription.String
-		}
-		if managedAt.Valid {
-			policy.ManagedAt = &managedAt.String
-		}
-
-		policies = append(policies, &policy)
+		policies = append(policies, policy)
 	}
 
 	if err := rows.Err(); err != nil {
