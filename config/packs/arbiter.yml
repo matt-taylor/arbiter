@@ -30,6 +30,13 @@ policies:
     expand_common_domains: true
     subdomain: echo
 
+  - key: probe
+    name: Probe
+    description: Public echo path with Gatekeeper and Killswitch off, used to prove behavioral Enforce from HTTP status codes.
+    required_services: []
+    expand_common_domains: true
+    subdomain: probe
+
   - key: control_plane
     name: Control Plane
     description: Service configuration API and SPA (Rails + Vite). Traffic is checked by Killswitch and authorized via Gatekeeper.
