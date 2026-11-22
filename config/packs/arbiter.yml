@@ -97,6 +97,15 @@ policies:
     expand_common_domains: true
     subdomain: gatekeeper
 
+  - key: board
+    name: Breach record
+    description: Private page of behavioral breach cases. Shadow stays on. The public name is not published.
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: board
+
   - key: doublefloor
     name: Doublefloor
     description: Doublefloor

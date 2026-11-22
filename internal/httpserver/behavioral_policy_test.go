@@ -142,6 +142,7 @@ func TestBehavioralPolicyRouteIsGetOnly(t *testing.T) {
 		telemetry.NoopPublisher{},
 		nil,
 		config.TelemetryAPIConfig{},
+		nil,
 	)
 
 	get := httptest.NewRequest(http.MethodGet, "/api/v1/behavioral-policy", nil)

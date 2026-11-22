@@ -371,3 +371,27 @@ RETENTION_DAYS=7
 - **Redis stream length**: Monitor `XLEN arb:v1:events`. If it grows unbounded, the consumer is falling behind or down.
 - **MariaDB partition count**: `SELECT PARTITION_NAME FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_NAME = 'arb_host_ip_10s';` should show ~7-8 partitions (today + tomorrow + retention days).
 - **Publisher drops**: The Arbiter server logs `"telemetry: event channel full, dropping events"` if the publisher buffer overflows (meaning Redis writes are too slow). Increase `ARB_TELEMETRY_BUFFER_SIZE` or check Redis latency.
+
+## 9. Behavioral breach record
+
+The writer binary is `behavioral-record-writer`. It applies `000002_create_behavioral_record_tables` on startup. Do not add `bp_case`, `bp_outcome_hour`, `bp_writer_cursor`, or `bp_loki_hole` to `TABLES` in `scripts/telemetry_partitions.sh`.
+
+`arb_consumer` already has `ALL` on `arbiter_telemetry.*`, so it can create and write these tables. `arb_readonly` already has `SELECT` on `arbiter_telemetry.*`, which covers tables created later. The read API still runs this explicit grant before it is mounted:
+
+```sql
+GRANT SELECT ON arbiter_telemetry.bp_case TO 'arb_readonly'@'%';
+GRANT SELECT ON arbiter_telemetry.bp_outcome_hour TO 'arb_readonly'@'%';
+GRANT SELECT ON arbiter_telemetry.bp_writer_cursor TO 'arb_readonly'@'%';
+GRANT SELECT ON arbiter_telemetry.bp_loki_hole TO 'arb_readonly'@'%';
+```
+
+Writer environment:
+
+```bash
+BP_WRITER_ENABLED=true
+BP_WRITER_LOKI_URL=http://192.168.4.27:3100
+BP_WRITER_DB_DSN=arb_consumer:PASS@tcp(MARIADB_HOST:3306)/arbiter_telemetry
+BP_WRITER_POLL_SECONDS=60
+```
+
+The unit file is `deploy/behavioral-record-writer.service`. The DSN stays in `/etc/arbiter/behavioral-record-writer.env` as `BP_WRITER_DB_DSN=...`. Do not restart Arbiter with the behavioral routes until this writer has migrated and the SQL compare has passed. Do not change `ARB_TELEMETRY_API_ENABLED` for this work.

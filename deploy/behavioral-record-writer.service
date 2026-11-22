@@ -1,0 +1,19 @@
+[Unit]
+Description=Behavioral breach record writer
+After=network.target
+
+[Service]
+Type=simple
+User=arbiter
+WorkingDirectory=/opt/arbiter
+ExecStart=/opt/arbiter/behavioral-record-writer
+Restart=always
+RestartSec=5
+Environment=BP_WRITER_ENABLED=true
+Environment=BP_WRITER_LOKI_URL=http://192.168.4.27:3100
+EnvironmentFile=-/etc/arbiter/behavioral-record-writer.env
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

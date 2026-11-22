@@ -12,12 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/mysql"
-	_ "github.com/golang-migrate/migrate/v4/database/sqlite3"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/domostack/arbiter/internal/arbiter"
+	"github.com/domostack/arbiter/internal/behavioralrecord"
 	"github.com/domostack/arbiter/internal/config"
 	"github.com/domostack/arbiter/internal/downstream"
 	"github.com/domostack/arbiter/internal/httpserver"
@@ -26,6 +22,11 @@ import (
 	"github.com/domostack/arbiter/internal/store"
 	"github.com/domostack/arbiter/internal/telemetry"
 	"github.com/domostack/arbiter/internal/telemetry/query"
+	_ "github.com/go-sql-driver/mysql"
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/mysql"
+	_ "github.com/golang-migrate/migrate/v4/database/sqlite3"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/rs/zerolog"
 )
 
@@ -105,6 +106,7 @@ func main() {
 
 	// Initialize telemetry query API (optional, MariaDB connection)
 	var telemetryRepo *query.Repository
+	var behavioralStore *behavioralrecord.Store
 	if cfg.TelemetryAPI.Enabled {
 		// Run MariaDB rollup table migrations (idempotent — same migrations the consumer runs)
 		if err := runTelemetryMigrations(cfg.TelemetryAPI.DBDSN, logger); err != nil {
@@ -133,6 +135,7 @@ func main() {
 			FlooderCandidateCap: cfg.TelemetryAPI.FlooderCandidateCap,
 			FlooderMaxPaths:     cfg.TelemetryAPI.FlooderMaxPaths,
 		})
+		behavioralStore = behavioralrecord.NewStore(telemetryDB)
 		logger.Info().Msg("telemetry query API enabled (MariaDB connected)")
 	}
 
@@ -150,6 +153,7 @@ func main() {
 		publisher,
 		telemetryRepo,
 		cfg.TelemetryAPI,
+		behavioralStore,
 	)
 
 	// Setup graceful shutdown

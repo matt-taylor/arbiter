@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/domostack/arbiter/internal/arbiter"
+	"github.com/domostack/arbiter/internal/behavioralrecord"
 	"github.com/domostack/arbiter/internal/config"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
@@ -39,6 +40,7 @@ func NewServer(
 	publisher telemetry.Publisher,
 	telemetryRepo *query.Repository,
 	telemetryAPICfg config.TelemetryAPIConfig,
+	behavioral *behavioralrecord.Store,
 ) *Server {
 	handlers := NewHandlers(engine, cache, store, logger, killswitchPublicHost, gatekeeperPublicHost, publisher, killswitchBaseURL)
 
@@ -82,6 +84,15 @@ func NewServer(
 				BurstinessThreshold:  telemetryAPICfg.BurstinessThreshold,
 				PeakRPSThreshold:     telemetryAPICfg.PeakRPSThreshold,
 			})
+			if behavioral != nil {
+				bh := NewBehavioralHandlers(behavioral, logger)
+				r.Route("/behavioral", func(r chi.Router) {
+					r.Use(TelemetryRateLimiter(10, 20, telemetryAPICfg.TrustProxyHeaders, logger))
+					r.Get("/cases", bh.HandleCases)
+					r.Get("/series", bh.HandleSeries)
+					r.Get("/breakdown", bh.HandleBreakdown)
+				})
+			}
 			r.Route("/telemetry", func(r chi.Router) {
 				r.Use(TelemetryRateLimiter(10, 20, telemetryAPICfg.TrustProxyHeaders, logger))
 				r.Get("/hosts/{host}/top-ips", th.HandleTopIPs)
