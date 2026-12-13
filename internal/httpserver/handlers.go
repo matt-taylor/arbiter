@@ -30,6 +30,13 @@ type Handlers struct {
 	publisher    telemetry.Publisher
 	ksBaseURL    string       // Killswitch base URL for server-to-server proxy calls
 	ksHTTPClient *http.Client // HTTP client for Killswitch proxy calls
+	readiness    func() error // optional extra readiness check (start-up pack); nil = none
+}
+
+// SetReadinessCheck adds a check that /readyz runs after the database check.
+// When it returns an error, /readyz answers 503.
+func (h *Handlers) SetReadinessCheck(check func() error) {
+	h.readiness = check
 }
 
 // NewHandlers creates a new handlers instance
@@ -499,6 +506,15 @@ func (h *Handlers) HandleReadyz(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error().Err(err).Msg("readiness check failed")
 		http.Error(w, "Not ready", http.StatusServiceUnavailable)
 		return
+	}
+
+	// Start-up pack check: not ready while any policy of the pack is missing.
+	if h.readiness != nil {
+		if err := h.readiness(); err != nil {
+			h.logger.Warn().Err(err).Msg("readiness check failed: start-up pack")
+			http.Error(w, "Not ready: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 	}
 
 	w.WriteHeader(http.StatusOK)

@@ -1,0 +1,45 @@
+# Exodus edge pack. Same format as arbiter.yml (production, unchanged).
+# Baked into the Arbiter image at /app/config/packs/exodus.yml and applied at
+# every container start when ARBITER_PACK_FILE points at it. /readyz is not
+# ready while any of these policies is missing. Hosts with no policy are still
+# allowed, as on genesis.
+#
+# Exodus is reached only as *.domostack.dev through its own tunnel, so the only
+# common domain is domostack.dev. Rows copy genesis's rows for these four names.
+version: 1
+pack: exodus
+common_domains:
+  - domostack.dev
+
+policies:
+  - key: gatekeeper
+    name: Gatekeeper Authorization Engine
+    description: Gatekeeper service can block requests based on user identity
+    required_services: []
+    expand_common_domains: true
+    subdomain: gatekeeper
+
+  - key: arbiter
+    name: Arbiter decision Gateway
+    description: All request go throuugh arbiter to decide if they can proceed or not
+    required_services:
+      - gatekeeper
+    expand_common_domains: true
+    subdomain: arbiter
+
+  - key: killswitch
+    name: Killswitch Engine
+    description: Killswitch service can block indivudal paths or entire hosts
+    required_services:
+      - gatekeeper
+    expand_common_domains: true
+    subdomain: killswitch
+
+  - key: echo
+    name: Echo
+    description: Echo service is a dummy serivce that just echoes back the request.
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: echo

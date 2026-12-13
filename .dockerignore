@@ -1,0 +1,10 @@
+# Allow list for the Arbiter API image (Dockerfile at the repo root).
+# Everything else, including .env*, .git, frontend/ and scripts/, stays out.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!migrations/
+!db/migrations/
+!config/packs/exodus.yml

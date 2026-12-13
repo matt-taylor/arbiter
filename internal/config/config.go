@@ -55,6 +55,7 @@ type Config struct {
 	CacheTTL             time.Duration
 	KillswitchPublicHost string
 	GatekeeperPublicHost string
+	PackFile             string // ARBITER_PACK_FILE: pack applied at every start (optional)
 	Telemetry            TelemetryConfig
 	TelemetryAPI         TelemetryAPIConfig
 }
@@ -102,6 +103,10 @@ func Load() (*Config, error) {
 	// Optional forced host configs
 	cfg.KillswitchPublicHost = os.Getenv("KILLSWITCH_PUBLIC_HOST")
 	cfg.GatekeeperPublicHost = os.Getenv("GATEKEEPER_PUBLIC_HOST")
+
+	// Optional start-up pack: applied at every start; /readyz is not ready
+	// while any of its policies is missing.
+	cfg.PackFile = os.Getenv("ARBITER_PACK_FILE")
 
 	// Telemetry configuration (all optional; misconfiguration never prevents startup)
 	cfg.Telemetry = TelemetryConfig{

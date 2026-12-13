@@ -18,6 +18,7 @@ import (
 	"github.com/domostack/arbiter/internal/downstream"
 	"github.com/domostack/arbiter/internal/httpserver"
 	"github.com/domostack/arbiter/internal/pack"
+	"github.com/domostack/arbiter/internal/packready"
 	"github.com/domostack/arbiter/internal/policycache"
 	"github.com/domostack/arbiter/internal/store"
 	"github.com/domostack/arbiter/internal/telemetry"
@@ -39,6 +40,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "nuke-db" {
 		nukeDBCommand()
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "boot-check" {
+		os.Exit(bootCheckCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheckCommand(os.Stderr))
 	}
 
 	// Initialize logger
@@ -66,6 +73,20 @@ func main() {
 
 	// Initialize cache
 	cache := policycache.NewCache(dbStore, cfg.CacheTTL)
+
+	// Start-up pack (ARBITER_PACK_FILE): applied at every start. A failure does
+	// not stop the server; /readyz stays not ready instead. Hosts with no
+	// policy are still allowed.
+	var packGate *packready.Gate
+	if cfg.PackFile != "" {
+		packGate = packready.ApplyAtStart(dbStore, cache, cfg.PackFile, cfg.KillswitchPublicHost, cfg.GatekeeperPublicHost)
+		if err := packGate.ApplyErr(); err != nil {
+			logger.Error().Err(err).Str("file", cfg.PackFile).Msg("start-up pack not applied; /readyz will report not ready")
+		} else {
+			logger.Info().Str("file", cfg.PackFile).Str("pack", packGate.PackName()).
+				Int("policies", packGate.Expected()).Msg("start-up pack applied")
+		}
+	}
 
 	// Initialize downstream client
 	downstreamClient := downstream.NewClient(
@@ -155,6 +176,10 @@ func main() {
 		cfg.TelemetryAPI,
 		behavioralStore,
 	)
+
+	if packGate != nil {
+		server.SetReadinessCheck(func() error { return packGate.Check(dbStore) })
+	}
 
 	// Setup graceful shutdown
 	_, cancel := context.WithCancel(context.Background())

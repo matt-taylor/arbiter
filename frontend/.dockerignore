@@ -1,0 +1,8 @@
+# Build context: frontend/ (see Dockerfile).
+.env*
+node_modules
+dist
+build
+.vite
+Dockerfile
+.dockerignore
