@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 #
 # Arbiter API image for the exodus edge (arm64; built natively by the build
 # poller). The screen is a separate image: frontend/Dockerfile (arbiter-web).

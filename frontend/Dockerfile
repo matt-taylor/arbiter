@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 #
 # arbiter-web: the Arbiter screen as its own small web image (U35, U53).
 # Build context is this folder:
