@@ -78,6 +78,7 @@ Arbiter is configured via environment variables:
 - `CACHE_TTL_SECONDS` - Policy cache TTL in seconds (default: 600)
 - `KILLSWITCH_PUBLIC_HOST` - Public hostname for Killswitch (for forced constraints, e.g., `killswitch.domostack.me`)
 - `GATEKEEPER_PUBLIC_HOST` - Public hostname for Gatekeeper (for forced constraints, e.g., `gatekeeper.domostack.me`)
+- `ARBITER_PACK_FILE` - Policy pack applied at every start. While any of its policies is missing, `/readyz` answers 503 and says which. Hosts with no policy are still allowed. Unset: no start-up pack (genesis today).
 
 ## Usage
 
@@ -368,6 +369,10 @@ The command will:
 arbiter apply-pack --file config/packs/arbiter.yml
 ```
 
+### Start-up pack and boot check (exodus edge)
+
+See "Container images (exodus edge)" below.
+
 ### Resetting the Database
 
 To completely reset the database (delete all data and recreate schema):
@@ -597,3 +602,67 @@ Arbiter generates correlation IDs for request tracing:
 ## Contributing
 
 [Add contributing guidelines here]
+
+## Container images (exodus edge)
+
+Two images, both arm64 and built natively by the exodus build poller.
+
+| Image | Dockerfile | Build context | Runs as | Port |
+|---|---|---|---|---|
+| `arbiter` (API) | `Dockerfile` | repo root | `arbiter` (uid 10001) | 9191 |
+| `arbiter-web` (screen) | `frontend/Dockerfile` | `frontend/` | `nginx` (uid 101) | 8080 |
+
+```bash
+docker build -t arbiter --build-arg GIT_REVISION=$(git rev-parse HEAD) .
+docker build -t arbiter-web frontend
+```
+
+### `arbiter`
+
+- Binary `/app/bin/arbiter` (the entrypoint), migrations in `/app/migrations` and `/app/db/migrations`, working directory `/app`. Built with cgo on: golang-migrate's sqlite3 driver needs it.
+- No screen files: there is no `/app/frontend/dist`, so the program serves only the API and health routes.
+- SQLite file: `DATABASE_URL=sqlite:////var/lib/arbiter/arbiter.db` by default. Mount a volume at `/var/lib/arbiter`.
+- Port 9191, as in production (`ARCHITECTURE.md`). Set `ARBITER_BIND_ADDR` to Arbiter's fixed address on the edge's `arbiter` network, port 9191. The Makefile and `env.example` still say 9100 and 9199 for local runs; they are not used by the image.
+- Must be set by compose: `ARBITER_BIND_ADDR`, `KILLSWITCH_BASE_URL`, `GATEKEEPER_BASE_URL`, `KILLSWITCH_PUBLIC_HOST=killswitch.domostack.dev`, `GATEKEEPER_PUBLIC_HOST=gatekeeper.domostack.dev`. Telemetry stays off: `ARB_TELEMETRY_ENABLED` is unset and defaults to false.
+- Healthcheck: `arbiter healthcheck` (GET `/readyz` on `ARBITER_BIND_ADDR`; exit 0 only on 200).
+
+#### Start-up pack
+
+`config/packs/exodus.yml` is baked in at `/app/config/packs/exodus.yml`, and `ARBITER_PACK_FILE` points at it. At every container start, before the server listens, Arbiter applies it with the same code as `apply-pack` (idempotent upserts). `/readyz` then answers 503 while any policy of the pack is missing, or if the apply failed (bad file, a host already held by an unmanaged policy). The server still starts in those cases, so the API stays reachable. Hosts with no policy are still allowed. This is Arbiter code (`internal/packready`), not an entrypoint script.
+
+The pack has 4 policies: `gatekeeper`, `arbiter`, `killswitch`, `echo` on `domostack.dev`.
+
+A manual re-apply, if ever needed: `docker exec <arbiter container> /app/bin/arbiter apply-pack --file /app/config/packs/exodus.yml`.
+
+#### Readiness test
+
+1. Start on an empty volume: `/readyz` is 200 and `GET /api/v1/policies` lists the 4 `domostack.dev` hosts, managed by pack `exodus`.
+2. Delete one pack row from SQLite while Arbiter runs. The API refuses to delete a managed policy (409), so do it in a throwaway container on the same volume: `docker run --rm -v <volume>:/data alpine sh -c "apk add -q sqlite && sqlite3 /data/arbiter.db \"DELETE FROM host_policies WHERE host='echo.domostack.dev'\""`. `/readyz` answers `503 Not ready: pack exodus: 3 of 4 policies present; missing echo.domostack.dev`, and the container turns unhealthy.
+3. Restart the container: the pack is applied again, `/readyz` is 200 and the container healthy.
+
+#### Boot check
+
+```bash
+arbiter boot-check --nginx-config -   # stdin: the text of `openresty -T`
+arbiter boot-check --hosts-file <file|->  # or one host per line
+```
+
+It reads every `server_name` and looks each up in the policy store (`DATABASE_URL`, no migrations run). `_` and `""` are skipped; a leading `www.` is stripped, as the engine does. A regex (`~...`) or wildcard (`*`) name cannot be checked and counts as a failure.
+
+Exit codes: 0 every routed name has a policy; 1 at least one has none (they are listed as `NO POLICY`); 2 usage, input or database error, or no `server_name` found.
+
+It runs in the **Arbiter container**, which holds the policy file. The Arbiter image cannot see nginx's sites, so nginx's list is piped in from the nginx container:
+
+```bash
+docker compose exec -T nginx openresty -T \
+  | docker compose exec -T arbiter /app/bin/arbiter boot-check --nginx-config -
+```
+
+Both halves are `docker exec`, so any user who can run Docker for the edge (the apply script, as `services`) can run it. Whether it also runs on a timer is not built here.
+
+### `arbiter-web`
+
+- `npm ci` and `npm run build` with no `VITE_*` address variable, so the screen calls `/api/v1` on its own name.
+- The build fails if `dist` holds `http://` or `https://` followed by a `domostack.me`, `domostack.dev` or `home.arpa` host, or a `192.168.` address (`frontend/docker/check-no-absolute-urls.sh`). Bare domain names are allowed.
+- Stock `nginxinc/nginx-unprivileged` (alpine), pinned by digest, with `frontend/docker/nginx.conf`: serves the files, answers any other path with `index.html`, sends `index.html` as `no-cache` and files under `/assets/` (Vite's default folder) as immutable for a year. Takes no env.
+- `frontend/.dockerignore` keeps `.env*` and `node_modules` out.

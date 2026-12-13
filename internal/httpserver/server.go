@@ -56,8 +56,10 @@ func NewServer(
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/check", handlers.HandleCheck)
-		// Read-only behavioral snapshot for the evaluator on this same listener.
-		// Not an Nginx location. Production bind is 127.0.0.1:9191.
+		// Read-only behavioral snapshot on this same listener. Not an Nginx
+		// location. Callers are nginx and the BP evaluator: by loopback on
+		// genesis (bind 127.0.0.1:9191), and on the edge's `arbiter` Docker
+		// network on exodus (bind to Arbiter's fixed address there, port 9191).
 		r.Get("/behavioral-policy", handlers.HandleBehavioralPolicy)
 		r.Get("/policies", handlers.HandleListPolicies)
 		r.Post("/policies", handlers.HandleCreatePolicy)
@@ -151,6 +153,11 @@ func NewServer(
 func (s *Server) Start() error {
 	s.logger.Info().Str("addr", s.httpServer.Addr).Msg("starting HTTP server")
 	return s.httpServer.ListenAndServe()
+}
+
+// SetReadinessCheck adds a check that /readyz runs; see Handlers.SetReadinessCheck.
+func (s *Server) SetReadinessCheck(check func() error) {
+	s.handlers.SetReadinessCheck(check)
 }
 
 // Shutdown gracefully shuts down the server

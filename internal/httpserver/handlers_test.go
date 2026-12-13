@@ -447,3 +447,26 @@ func TestHandlers_HandleReadyz(t *testing.T) {
 		t.Errorf("expected status 200, got %d", w.Code)
 	}
 }
+
+func TestHandlers_HandleReadyz_StartupPackCheck(t *testing.T) {
+	handlers, _ := setupTestHandlers(t)
+
+	var packErr error
+	handlers.SetReadinessCheck(func() error { return packErr })
+
+	w := httptest.NewRecorder()
+	handlers.HandleReadyz(w, httptest.NewRequest("GET", "/readyz", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("pack complete: expected 200, got %d", w.Code)
+	}
+
+	packErr = fmt.Errorf("pack exodus: 3 of 4 policies present; missing echo.domostack.dev")
+	w = httptest.NewRecorder()
+	handlers.HandleReadyz(w, httptest.NewRequest("GET", "/readyz", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pack incomplete: expected 503, got %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "3 of 4") {
+		t.Errorf("body should say why: %q", w.Body.String())
+	}
+}
