@@ -41,6 +41,7 @@ func NewServer(
 	telemetryRepo *query.Repository,
 	telemetryAPICfg config.TelemetryAPIConfig,
 	behavioral *behavioralrecord.Store,
+	writeGuard WriteGuard,
 ) *Server {
 	handlers := NewHandlers(engine, cache, store, logger, killswitchPublicHost, gatekeeperPublicHost, publisher, killswitchBaseURL)
 
@@ -48,6 +49,7 @@ func NewServer(
 
 	// Middleware
 	r.Use(middleware.RequestID)
+	r.Use(CapturePeer) // before RealIP: the write guard needs the socket peer (N14)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(RequestLogger(logger))
@@ -62,15 +64,24 @@ func NewServer(
 		// network on exodus (bind to Arbiter's fixed address there, port 9191).
 		r.Get("/behavioral-policy", handlers.HandleBehavioralPolicy)
 		r.Get("/policies", handlers.HandleListPolicies)
-		r.Post("/policies", handlers.HandleCreatePolicy)
 		r.Get("/policies/{id}", handlers.HandleGetPolicy)
-		r.Patch("/policies/{id}", handlers.HandleUpdatePolicy)
-		r.Delete("/policies/{id}", handlers.HandleDeletePolicy)
 		r.Get("/effective", handlers.HandleEffective)
+		// Evaluates a pretend request; changes nothing, so not guarded.
 		r.Post("/test/check", handlers.HandleTestCheck)
 
-		// Killswitch proxy endpoint (server-to-server)
-		r.Post("/killswitch/block-ip", handlers.HandleKillswitchBlockIP)
+		// Writes (N14): only through nginx (socket peer in ARBITER_WRITE_PEERS) and,
+		// for policies, only for an identity with arbiter:policies:admin.
+		r.Group(func(r chi.Router) {
+			r.Use(writeGuard.ViaNginx)
+			r.Use(RequireScope(PolicyAdminScope))
+			r.Post("/policies", handlers.HandleCreatePolicy)
+			r.Patch("/policies/{id}", handlers.HandleUpdatePolicy)
+			r.Delete("/policies/{id}", handlers.HandleDeletePolicy)
+		})
+
+		// Killswitch proxy endpoint. Its handler checks killswitch:rules:admin;
+		// the guard makes that header trustworthy.
+		r.With(writeGuard.ViaNginx).Post("/killswitch/block-ip", handlers.HandleKillswitchBlockIP)
 
 		// Telemetry Query API (read-only, optional)
 		if telemetryRepo != nil {

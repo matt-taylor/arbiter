@@ -160,6 +160,16 @@ func main() {
 		logger.Info().Msg("telemetry query API enabled (MariaDB connected)")
 	}
 
+	writePeers, err := httpserver.ParseWritePeers(cfg.WritePeers)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("invalid write peers")
+	}
+	if len(writePeers) == 0 {
+		logger.Warn().Msg("ARBITER_WRITE_PEERS is empty: every policy write and block-ip call will be refused")
+	} else {
+		logger.Info().Str("write_peers", cfg.WritePeers).Msg("policy writes accepted only from these peers")
+	}
+
 	// Initialize HTTP server
 	server := httpserver.NewServer(
 		cfg.BindAddr,
@@ -175,6 +185,7 @@ func main() {
 		telemetryRepo,
 		cfg.TelemetryAPI,
 		behavioralStore,
+		httpserver.WriteGuard{Peers: writePeers},
 	)
 
 	if packGate != nil {
