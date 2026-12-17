@@ -57,7 +57,7 @@ type Config struct {
 	GatekeeperPublicHost string
 	PackFile             string // ARBITER_PACK_FILE: pack applied at every start (optional)
 	// WritePeers is ARBITER_WRITE_PEERS: comma-separated IPs or CIDRs allowed to call
-	// the write routes (the edge's nginx). Empty means every write is refused (N14).
+	// the write routes (the edge's nginx). Unset or empty means loopback only (N14).
 	WritePeers string
 	Telemetry            TelemetryConfig
 	TelemetryAPI         TelemetryAPIConfig
@@ -111,7 +111,7 @@ func Load() (*Config, error) {
 	// while any of its policies is missing.
 	cfg.PackFile = os.Getenv("ARBITER_PACK_FILE")
 
-	// Write peers (N14). Parsed by the HTTP server; unset fails closed.
+	// Write peers (N14). Parsed by the HTTP server; unset means loopback only.
 	cfg.WritePeers = os.Getenv("ARBITER_WRITE_PEERS")
 
 	// Telemetry configuration (all optional; misconfiguration never prevents startup)

@@ -26,9 +26,9 @@ const (
 func guardedServer(t *testing.T, peers string) (http.Handler, store.Store) {
 	t.Helper()
 	handlers, dbStore, _ := setupTestHandlersDB(t)
-	p, err := ParseWritePeers(peers)
+	p, _, err := WritePeersOrDefault(peers) // same as main.go
 	if err != nil {
-		t.Fatalf("ParseWritePeers: %v", err)
+		t.Fatalf("WritePeersOrDefault: %v", err)
 	}
 	srv := NewServer("127.0.0.1:0", handlers.engine, handlers.cache, dbStore, zerolog.Nop(),
 		"", "", "", "", telemetry.NoopPublisher{}, nil, config.TelemetryAPIConfig{}, nil,
@@ -135,15 +135,45 @@ func TestWriteGuard_NonNginxCallerRefused(t *testing.T) {
 	assertUnchanged(t, dbStore, id)
 }
 
-// With no write peers configured, every write is refused (fail closed).
-func TestWriteGuard_EmptyPeersFailsClosed(t *testing.T) {
+// With no write peers configured, writes are accepted from loopback only: genesis
+// (nginx on 127.0.0.1) keeps working; exodus's nginx (10.77.0.10) is refused.
+func TestWriteGuard_EmptyPeersDefaultsToLoopback(t *testing.T) {
+	for _, peer := range []string{"127.0.0.1:5000", "[::1]:5000"} {
+		h, dbStore := guardedServer(t, "")
+		id := insertTestPolicy(t, dbStore, "echo.domostack.dev")
+		w := do(h, call{method: http.MethodDelete, path: fmt.Sprintf("/api/v1/policies/%d", id), peer: peer, scopes: PolicyAdminScope})
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("admin DELETE from %s with peers unset: status %d, want 204; body %s", peer, w.Code, w.Body.String())
+		}
+	}
 	h, dbStore := guardedServer(t, "")
 	id := insertTestPolicy(t, dbStore, "echo.domostack.dev")
 	for _, c := range policyWrites(id) {
 		c.peer, c.scopes = nginxPeer, PolicyAdminScope
 		assertRefusedJSON(t, do(h, c), "edge proxy")
 	}
+	// Loopback still needs the admin scope.
+	for _, c := range policyWrites(id) {
+		c.peer = "127.0.0.1:5000"
+		assertRefusedJSON(t, do(h, c), PolicyAdminScope)
+	}
 	assertUnchanged(t, dbStore, id)
+}
+
+func TestWritePeersOrDefault(t *testing.T) {
+	for _, s := range []string{"", " ", " , "} {
+		p, def, err := WritePeersOrDefault(s)
+		if err != nil || !def || len(p) != 2 {
+			t.Fatalf("%q: %v %v %v", s, p, def, err)
+		}
+	}
+	p, def, err := WritePeersOrDefault("10.77.0.10")
+	if err != nil || def || len(p) != 1 {
+		t.Fatalf("set: %v %v %v", p, def, err)
+	}
+	if _, _, err := WritePeersOrDefault("nope"); err == nil {
+		t.Fatal("bad value accepted")
+	}
 }
 
 // An admin through nginx can still create, update and delete: the screens keep working.

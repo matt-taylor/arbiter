@@ -26,8 +26,10 @@ import (
 //     arbiter:policies:admin (X-Identity-Scopes). block-ip keeps its own
 //     killswitch:rules:admin check in its handler.
 //
-// Fail closed: with ARBITER_WRITE_PEERS empty or unset, every guarded request is
-// refused. Reads are not guarded.
+// Unset or empty ARBITER_WRITE_PEERS means loopback only (127.0.0.1, ::1), so a
+// host where nginx reaches Arbiter on loopback (genesis) keeps working with no new
+// setting. On loopback the peer check cannot tell nginx from other local processes;
+// the scope check still applies. Reads are not guarded.
 
 // PolicyAdminScope is the Gatekeeper scope that allows changing Arbiter policies.
 // It is defined in Gatekeeper's config/policy/arbiter.yml (group arbiter_admins).
@@ -83,6 +85,25 @@ func ParseWritePeers(s string) ([]netip.Prefix, error) {
 		out = append(out, netip.PrefixFrom(a, a.BitLen()))
 	}
 	return out, nil
+}
+
+// DefaultWritePeers is used when ARBITER_WRITE_PEERS is unset or empty: loopback.
+var DefaultWritePeers = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.1/32"),
+	netip.MustParsePrefix("::1/128"),
+}
+
+// WritePeersOrDefault parses s; when it names no peer it returns DefaultWritePeers
+// and defaulted=true.
+func WritePeersOrDefault(s string) (peers []netip.Prefix, defaulted bool, err error) {
+	peers, err = ParseWritePeers(s)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(peers) == 0 {
+		return append([]netip.Prefix(nil), DefaultWritePeers...), true, nil
+	}
+	return peers, false, nil
 }
 
 // WriteGuard holds the allowed write peers.
