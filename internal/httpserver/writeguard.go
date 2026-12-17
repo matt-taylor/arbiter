@@ -3,9 +3,11 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 )
 
@@ -126,4 +128,50 @@ func RequireScope(scope string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// SameOriginWrite refuses cross-site writes made with the user's own cookie (CSRF).
+// Gatekeeper's session cookie is SameSite=Lax on the shared parent domain, so a page
+// on any sibling subdomain is "same-site" and the browser sends the cookie with its
+// POST. Three checks, all from headers browsers set and scripts cannot forge:
+//
+//   - POST and PATCH must be Content-Type application/json. A cross-origin JSON
+//     request needs a CORS preflight, which Arbiter never answers, so the browser
+//     does not send it. (The screens always send JSON; see frontend/src/lib/api.ts.)
+//   - Sec-Fetch-Site, when present, must be same-origin or none.
+//   - Origin, when present, must name the request's own host.
+//
+// Clients that are not browsers (curl, scripts) send neither header and pass the
+// last two checks; they still need the JSON type and, through ViaNginx and
+// RequireScope, a trusted peer and the admin scope.
+func SameOriginWrite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
+			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mt != "application/json" {
+				writeJSONError(w, http.StatusUnsupportedMediaType,
+					"Changes must be sent as application/json", "")
+				return
+			}
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			writeJSONError(w, http.StatusForbidden, "Cross-site changes are refused", "")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(hostOnly(u.Host), hostOnly(r.Host)) {
+				writeJSONError(w, http.StatusForbidden, "Cross-site changes are refused", "")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }

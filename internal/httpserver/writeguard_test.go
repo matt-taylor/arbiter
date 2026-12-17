@@ -38,6 +38,7 @@ func guardedServer(t *testing.T, peers string) (http.Handler, store.Store) {
 
 type call struct {
 	method, path, body, peer, scopes, realIP string
+	headers                                  map[string]string // set after the defaults; "" deletes
 }
 
 func do(h http.Handler, c call) *httptest.ResponseRecorder {
@@ -56,6 +57,14 @@ func do(h http.Handler, c call) *httptest.ResponseRecorder {
 	if c.realIP != "" {
 		req.Header.Set("X-Real-IP", c.realIP)
 		req.Header.Set("X-Forwarded-For", c.realIP)
+	}
+	req.Host = "arbiter.domostack.dev" // nginx sets Host $host
+	for k, v := range c.headers {
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
@@ -249,5 +258,81 @@ func TestParseWritePeers(t *testing.T) {
 	}
 	if _, err := ParseWritePeers("10.77.0.300"); err == nil {
 		t.Fatal("bad address accepted")
+	}
+}
+
+// CSRF: a page on a sibling subdomain (same-site, so the Lax session cookie is sent)
+// gets the admin's real scopes from nginx. Its writes must still be refused.
+func TestWriteGuard_CrossSiteWritesRefused(t *testing.T) {
+	h, dbStore := guardedServer(t, "10.77.0.10")
+	id := insertTestPolicy(t, dbStore, "echo.domostack.dev")
+	sibling := map[string]string{"Origin": "https://lane1.domostack.dev", "Sec-Fetch-Site": "same-site"}
+
+	cases := []struct {
+		name string
+		c    call
+		want int
+	}{
+		// The no-preflight form: a "simple" POST with a text/plain body.
+		{"text/plain create", call{method: http.MethodPost, path: "/api/v1/policies",
+			body: `{"host":"evil.example.com"}`, headers: map[string]string{"Content-Type": "text/plain"}}, http.StatusUnsupportedMediaType},
+		{"form create", call{method: http.MethodPost, path: "/api/v1/policies",
+			body: `{"host":"evil.example.com"}`, headers: map[string]string{"Content-Type": "application/x-www-form-urlencoded"}}, http.StatusUnsupportedMediaType},
+		{"no content type create", call{method: http.MethodPost, path: "/api/v1/policies",
+			body: `{"host":"evil.example.com"}`, headers: map[string]string{"Content-Type": ""}}, http.StatusUnsupportedMediaType},
+		{"sibling origin create", call{method: http.MethodPost, path: "/api/v1/policies",
+			body: `{"host":"evil.example.com"}`, headers: sibling}, http.StatusForbidden},
+		{"sibling origin patch", call{method: http.MethodPatch, path: fmt.Sprintf("/api/v1/policies/%d", id),
+			body: `{"host":"echo.domostack.dev","killswitch_required":false}`, headers: sibling}, http.StatusForbidden},
+		{"sibling origin delete", call{method: http.MethodDelete, path: fmt.Sprintf("/api/v1/policies/%d", id), headers: sibling}, http.StatusForbidden},
+		{"same-site fetch, no origin", call{method: http.MethodDelete, path: fmt.Sprintf("/api/v1/policies/%d", id),
+			headers: map[string]string{"Sec-Fetch-Site": "same-site"}}, http.StatusForbidden},
+		{"cross-site fetch", call{method: http.MethodDelete, path: fmt.Sprintf("/api/v1/policies/%d", id),
+			headers: map[string]string{"Sec-Fetch-Site": "cross-site"}}, http.StatusForbidden},
+		{"block-ip text/plain", call{method: http.MethodPost, path: "/api/v1/killswitch/block-ip",
+			body: `{"ip":"203.0.113.9"}`, scopes: "killswitch:rules:admin", headers: map[string]string{"Content-Type": "text/plain"}}, http.StatusUnsupportedMediaType},
+		{"block-ip sibling origin", call{method: http.MethodPost, path: "/api/v1/killswitch/block-ip",
+			body: `{"ip":"203.0.113.9"}`, scopes: "killswitch:rules:admin", headers: sibling}, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		tc.c.peer = nginxPeer
+		if tc.c.scopes == "" {
+			tc.c.scopes = PolicyAdminScope
+		}
+		if w := do(h, tc.c); w.Code != tc.want {
+			t.Errorf("%s: status %d, want %d; body %s", tc.name, w.Code, tc.want, w.Body.String())
+		}
+	}
+	assertUnchanged(t, dbStore, id)
+}
+
+// The screen as a browser sends it: same origin, JSON on POST/PATCH; axios sends no
+// Content-Type on a DELETE without a body. All of it must still work for an admin.
+func TestWriteGuard_ScreenSameOriginAllowed(t *testing.T) {
+	h, dbStore := guardedServer(t, "10.77.0.10")
+	id := insertTestPolicy(t, dbStore, "echo.domostack.dev")
+	browser := func(extra map[string]string) map[string]string {
+		m := map[string]string{"Origin": "https://arbiter.domostack.dev", "Sec-Fetch-Site": "same-origin"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	steps := []struct {
+		c    call
+		want int
+	}{
+		{call{method: http.MethodPost, path: "/api/v1/policies", body: `{"host":"new.example.com"}`,
+			headers: browser(map[string]string{"Content-Type": "application/json;charset=utf-8"})}, http.StatusCreated},
+		{call{method: http.MethodPatch, path: fmt.Sprintf("/api/v1/policies/%d", id),
+			body: `{"host":"echo.domostack.dev","killswitch_required":false}`, headers: browser(nil)}, http.StatusOK},
+		{call{method: http.MethodDelete, path: fmt.Sprintf("/api/v1/policies/%d", id),
+			headers: browser(map[string]string{"Content-Type": ""})}, http.StatusNoContent},
+	}
+	for _, st := range steps {
+		st.c.peer, st.c.scopes, st.c.realIP = nginxPeer, PolicyAdminScope, "203.0.113.9"
+		if w := do(h, st.c); w.Code != st.want {
+			t.Fatalf("%s %s: status %d, want %d; body %s", st.c.method, st.c.path, w.Code, st.want, w.Body.String())
+		}
 	}
 }

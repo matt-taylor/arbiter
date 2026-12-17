@@ -69,10 +69,12 @@ func NewServer(
 		// Evaluates a pretend request; changes nothing, so not guarded.
 		r.Post("/test/check", handlers.HandleTestCheck)
 
-		// Writes (N14): only through nginx (socket peer in ARBITER_WRITE_PEERS) and,
-		// for policies, only for an identity with arbiter:policies:admin.
+		// Writes (N14): only through nginx (socket peer in ARBITER_WRITE_PEERS), only
+		// same-origin JSON (no CSRF from sibling subdomains) and, for policies, only
+		// for an identity with arbiter:policies:admin.
 		r.Group(func(r chi.Router) {
 			r.Use(writeGuard.ViaNginx)
+			r.Use(SameOriginWrite)
 			r.Use(RequireScope(PolicyAdminScope))
 			r.Post("/policies", handlers.HandleCreatePolicy)
 			r.Patch("/policies/{id}", handlers.HandleUpdatePolicy)
@@ -81,7 +83,7 @@ func NewServer(
 
 		// Killswitch proxy endpoint. Its handler checks killswitch:rules:admin;
 		// the guard makes that header trustworthy.
-		r.With(writeGuard.ViaNginx).Post("/killswitch/block-ip", handlers.HandleKillswitchBlockIP)
+		r.With(writeGuard.ViaNginx, SameOriginWrite).Post("/killswitch/block-ip", handlers.HandleKillswitchBlockIP)
 
 		// Telemetry Query API (read-only, optional)
 		if telemetryRepo != nil {
