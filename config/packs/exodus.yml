@@ -5,7 +5,8 @@
 # allowed, as on genesis.
 #
 # Exodus is reached only as *.domostack.dev through its own tunnel, so the only
-# common domain is domostack.dev. Rows copy genesis's rows for these four names.
+# common domain is domostack.dev. The platform rows and echo copy genesis's rows
+# for those four names; dfm and pickem are exodus-only and copy echo's shape.
 version: 1
 pack: exodus
 common_domains:
@@ -43,3 +44,21 @@ policies:
       - killswitch
     expand_common_domains: true
     subdomain: echo
+
+  - key: dfm
+    name: DoubleFloor Me
+    description: DoubleFloor Me web client and API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: dfm
+
+  - key: pickem
+    name: Pick'em
+    description: Pick'em web client and API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: pickem

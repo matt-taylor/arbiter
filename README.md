@@ -630,14 +630,14 @@ docker build -t arbiter-web frontend
 
 `config/packs/exodus.yml` is baked in at `/app/config/packs/exodus.yml`, and `ARBITER_PACK_FILE` points at it. At every container start, before the server listens, Arbiter applies it with the same code as `apply-pack` (idempotent upserts). `/readyz` then answers 503 while any policy of the pack is missing, or if the apply failed (bad file, a host already held by an unmanaged policy). The server still starts in those cases, so the API stays reachable. Hosts with no policy are still allowed. This is Arbiter code (`internal/packready`), not an entrypoint script.
 
-The pack has 4 policies: `gatekeeper`, `arbiter`, `killswitch`, `echo` on `domostack.dev`.
+The pack has 6 policies: `gatekeeper`, `arbiter`, `killswitch`, `echo`, `dfm`, `pickem` on `domostack.dev`.
 
 A manual re-apply, if ever needed: `docker exec <arbiter container> /app/bin/arbiter apply-pack --file /app/config/packs/exodus.yml`.
 
 #### Readiness test
 
-1. Start on an empty volume: `/readyz` is 200 and `GET /api/v1/policies` lists the 4 `domostack.dev` hosts, managed by pack `exodus`.
-2. Delete one pack row from SQLite while Arbiter runs. The API refuses to delete a managed policy (409), so do it in a throwaway container on the same volume: `docker run --rm -v <volume>:/data alpine sh -c "apk add -q sqlite && sqlite3 /data/arbiter.db \"DELETE FROM host_policies WHERE host='echo.domostack.dev'\""`. `/readyz` answers `503 Not ready: pack exodus: 3 of 4 policies present; missing echo.domostack.dev`, and the container turns unhealthy.
+1. Start on an empty volume: `/readyz` is 200 and `GET /api/v1/policies` lists the 6 `domostack.dev` hosts, managed by pack `exodus`.
+2. Delete one pack row from SQLite while Arbiter runs. The API refuses to delete a managed policy (409), so do it in a throwaway container on the same volume: `docker run --rm -v <volume>:/data alpine sh -c "apk add -q sqlite && sqlite3 /data/arbiter.db \"DELETE FROM host_policies WHERE host='echo.domostack.dev'\""`. `/readyz` answers `503 Not ready: pack exodus: 5 of 6 policies present; missing echo.domostack.dev`, and the container turns unhealthy.
 3. Restart the container: the pack is applied again, `/readyz` is 200 and the container healthy.
 
 #### Boot check
