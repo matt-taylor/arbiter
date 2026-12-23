@@ -66,6 +66,7 @@ func TestExodusPackFile(t *testing.T) {
 		"echo":       {"gatekeeper", "killswitch"},
 		"dfm":        {"gatekeeper", "killswitch"},
 		"pickem":     {"gatekeeper", "killswitch"},
+		"cp":         {"gatekeeper", "killswitch"},
 	}
 	if len(p.Policies) != len(want) {
 		t.Fatalf("policies = %d, want %d", len(p.Policies), len(want))
@@ -110,8 +111,8 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 	if err := g.ApplyErr(); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if g.Expected() != 6 {
-		t.Errorf("expected = %d, want 6", g.Expected())
+	if g.Expected() != 7 {
+		t.Errorf("expected = %d, want 7", g.Expected())
 	}
 	if err := g.Check(s); err != nil {
 		t.Errorf("check after apply: %v", err)
@@ -128,6 +129,7 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 		"echo.domostack.dev":       {true, true},
 		"dfm.domostack.dev":        {true, true},
 		"pickem.domostack.dev":     {true, true},
+		"cp.domostack.dev":         {true, true},
 	} {
 		p, ok := got[host]
 		if !ok {
@@ -138,8 +140,8 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 			t.Errorf("%s: ks=%v gk=%v, want ks=%v gk=%v", host, p.KillswitchRequired, p.GatekeeperRequired, want[0], want[1])
 		}
 	}
-	if len(all) != 6 {
-		t.Errorf("policies = %d, want 6", len(all))
+	if len(all) != 7 {
+		t.Errorf("policies = %d, want 7", len(all))
 	}
 }
 
@@ -154,7 +156,7 @@ func TestCheck_NotReadyWhenPolicyDeleted_ReadyAfterReapply(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := g.Check(s)
-	if err == nil || !strings.Contains(err.Error(), "5 of 6") || !strings.Contains(err.Error(), "echo.domostack.dev") {
+	if err == nil || !strings.Contains(err.Error(), "6 of 7") || !strings.Contains(err.Error(), "echo.domostack.dev") {
 		t.Fatalf("check after delete = %v, want not ready naming echo.domostack.dev", err)
 	}
 	// A restart re-applies the pack.
@@ -172,8 +174,8 @@ func TestCheck_EmptyStoreNotReady(t *testing.T) {
 	for _, p := range all {
 		s.Delete(p.ID)
 	}
-	if err := g.Check(s); err == nil || !strings.Contains(err.Error(), "0 of 6") {
-		t.Errorf("check on empty store = %v, want 0 of 6", err)
+	if err := g.Check(s); err == nil || !strings.Contains(err.Error(), "0 of 7") {
+		t.Errorf("check on empty store = %v, want 0 of 7", err)
 	}
 }
 
