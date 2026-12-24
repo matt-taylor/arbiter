@@ -6,7 +6,7 @@
 #
 # Exodus is reached only as *.domostack.dev through its own tunnel, so the only
 # common domain is domostack.dev. The platform rows and echo copy genesis's rows
-# for those four names; dfm and pickem are exodus-only and copy echo's shape.
+# for those four names; dfm, pickem and cp are exodus-only and copy echo's shape.
 version: 1
 pack: exodus
 common_domains:
@@ -62,3 +62,12 @@ policies:
       - killswitch
     expand_common_domains: true
     subdomain: pickem
+
+  - key: cp
+    name: Control plane
+    description: Control plane API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: cp
