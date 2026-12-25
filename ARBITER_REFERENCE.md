@@ -2,7 +2,18 @@
 
 ## Backend API Routes
 
-All API routes are prefixed with `/api/v1` and served by the Arbiter Go binary. Middleware applied to all routes: `RequestID`, `RealIP`, `Recoverer`, `RequestLogger`, `AccessLogger`.
+All API routes are prefixed with `/api/v1` and served by the Arbiter Go binary. Middleware applied to all routes: `RequestID`, `CapturePeer` (keeps the socket peer before `RealIP` rewrites it), `RealIP`, `Recoverer`, `RequestLogger`, `AccessLogger`.
+
+**Write guard (edge plan N14).** Policy changes (`POST /policies`, `PATCH` and `DELETE /policies/{id}`) and `POST /killswitch/block-ip` pass these checks first, in order:
+
+| Check | Refusal |
+|-------|---------|
+| `ViaNginx`: the socket peer is in `ARBITER_WRITE_PEERS` | `403` `Changes are only accepted through the edge proxy` |
+| `SameOriginWrite`: `POST`/`PATCH` body is `application/json` | `415` `Changes must be sent as application/json` |
+| `SameOriginWrite`: `Sec-Fetch-Site` (if sent) is `same-origin` or `none`; `Origin` (if sent) has the request's host | `403` `Cross-site changes are refused` |
+| `RequireScope`: `X-Identity-Scopes` holds `arbiter:policies:admin` (policy changes only; block-ip keeps its own `killswitch:rules:admin` check) | `403` `Insufficient permissions: arbiter:policies:admin required` |
+
+Reads, `GET /check` and `POST /test/check` are not guarded. All refusals are JSON `{"error": "..."}`.
 
 ### Core Routes
 
@@ -49,6 +60,8 @@ Response headers set:
 
 #### `POST /api/v1/policies`
 
+**Guarded:** admin only, through nginx (see Write guard above).
+
 **Purpose:** Create a new host policy.
 
 **Body (JSON):**
@@ -77,6 +90,8 @@ Response headers set:
 
 #### `PATCH /api/v1/policies/{id}`
 
+**Guarded:** admin only, through nginx (see Write guard above).
+
 **Purpose:** Update an existing policy. Managed policies (from packs) cannot be edited.
 
 **URL params:** `id` (integer) — policy ID.
@@ -88,6 +103,8 @@ Response headers set:
 ---
 
 #### `DELETE /api/v1/policies/{id}`
+
+**Guarded:** admin only, through nginx (see Write guard above).
 
 **Purpose:** Delete a policy. Managed policies cannot be deleted.
 
@@ -332,6 +349,7 @@ arbiter/
 │   │   ├── ratelimit.go              # Per-IP token bucket rate limiter for telemetry API
 │   │   ├── middleware.go             # Request + access logging middleware
 │   │   ├── clientip.go               # Client IP extraction (X-Real-IP, X-Forwarded-For, RemoteAddr)
+│   │   ├── writeguard.go             # Write guard: peer list, same-origin, admin scope (N14)
 │   │   └── *_test.go                 # Tests
 │   ├── pack/
 │   │   ├── schema.go                 # PolicyPack / Policy YAML schema types
@@ -548,6 +566,7 @@ PARTITION BY RANGE (bucket_start) (
 | `CACHE_TTL_SECONDS` | 600 | Policy cache TTL |
 | `KILLSWITCH_PUBLIC_HOST` | — | Killswitch public hostname (anti-recursion) |
 | `GATEKEEPER_PUBLIC_HOST` | — | Gatekeeper public hostname (anti-recursion) |
+| `ARBITER_WRITE_PEERS` | loopback (`127.0.0.1`, `::1`) | Comma-separated IPs or CIDRs allowed to send policy changes and block-ip (the nginx address). Unset or empty means loopback only, with a warning at start; a bad value stops start-up. exodus: `10.77.0.10` |
 
 ### Telemetry Publisher
 | Variable | Default | Description |

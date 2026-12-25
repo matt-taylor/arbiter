@@ -78,6 +78,7 @@ Arbiter is configured via environment variables:
 - `CACHE_TTL_SECONDS` - Policy cache TTL in seconds (default: 600)
 - `KILLSWITCH_PUBLIC_HOST` - Public hostname for Killswitch (for forced constraints, e.g., `killswitch.domostack.me`)
 - `GATEKEEPER_PUBLIC_HOST` - Public hostname for Gatekeeper (for forced constraints, e.g., `gatekeeper.domostack.me`)
+- `ARBITER_WRITE_PEERS` - Comma-separated IPs or CIDRs of the callers allowed to use the write routes (create, update, delete policies; Killswitch block-ip), matched on the socket peer, not on `X-Real-IP`. Policy writes also need scope `arbiter:policies:admin` in `X-Identity-Scopes`, which nginx sets from Gatekeeper's answer after stripping the client's copy. Unset or empty: loopback only (`127.0.0.1`, `::1`), so a host where nginx reaches Arbiter on loopback (genesis) keeps working; there the peer check cannot tell nginx from other local processes, and the scope check is what holds. On exodus, where nginx is on the Docker network, unset means nginx is refused, so compose must set it. Guarded writes must also be same-origin: POST and PATCH need `Content-Type: application/json` (415 otherwise), and a browser `Sec-Fetch-Site` other than `same-origin`/`none`, or an `Origin` naming another host, is refused (403). This stops CSRF from sibling `*.domostack.dev` pages, which share Gatekeeper's Lax session cookie. Reads and `POST /api/v1/test/check` are not guarded. See edge plan N14.
 - `ARBITER_PACK_FILE` - Policy pack applied at every start. While any of its policies is missing, `/readyz` answers 503 and says which. Hosts with no policy are still allowed. Unset: no start-up pack (genesis today).
 
 ## Usage
@@ -623,7 +624,7 @@ docker build -t arbiter-web frontend
 - No screen files: there is no `/app/frontend/dist`, so the program serves only the API and health routes.
 - SQLite file: `DATABASE_URL=sqlite:////var/lib/arbiter/arbiter.db` by default. Mount a volume at `/var/lib/arbiter`.
 - Port 9191, as in production (`ARCHITECTURE.md`). Set `ARBITER_BIND_ADDR` to Arbiter's fixed address on the edge's `arbiter` network, port 9191. The Makefile and `env.example` still say 9100 and 9199 for local runs; they are not used by the image.
-- Must be set by compose: `ARBITER_BIND_ADDR`, `KILLSWITCH_BASE_URL`, `GATEKEEPER_BASE_URL`, `KILLSWITCH_PUBLIC_HOST=killswitch.domostack.dev`, `GATEKEEPER_PUBLIC_HOST=gatekeeper.domostack.dev`. Telemetry stays off: `ARB_TELEMETRY_ENABLED` is unset and defaults to false.
+- Must be set by compose: `ARBITER_BIND_ADDR`, `KILLSWITCH_BASE_URL`, `GATEKEEPER_BASE_URL`, `KILLSWITCH_PUBLIC_HOST=killswitch.domostack.dev`, `GATEKEEPER_PUBLIC_HOST=gatekeeper.domostack.dev`, `ARBITER_WRITE_PEERS` (nginx's fixed address on `arbiter`, 10.77.0.10; unset would mean loopback only, which refuses nginx). Telemetry stays off: `ARB_TELEMETRY_ENABLED` is unset and defaults to false.
 - Healthcheck: `arbiter healthcheck` (GET `/readyz` on `ARBITER_BIND_ADDR`; exit 0 only on 200).
 
 #### Start-up pack
