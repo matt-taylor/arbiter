@@ -67,6 +67,16 @@ func TestExodusPackFile(t *testing.T) {
 		"dfm":        {"gatekeeper", "killswitch"},
 		"pickem":     {"gatekeeper", "killswitch"},
 		"cp":         {"gatekeeper", "killswitch"},
+		"lane1":      {"gatekeeper", "killswitch"},
+		"lane2":      {"gatekeeper", "killswitch"},
+		"lane3":      {"gatekeeper", "killswitch"},
+		"lane4":      {"gatekeeper", "killswitch"},
+		"lane5":      {"gatekeeper", "killswitch"},
+		"lane1-api":  {"gatekeeper", "killswitch"},
+		"lane2-api":  {"gatekeeper", "killswitch"},
+		"lane3-api":  {"gatekeeper", "killswitch"},
+		"lane4-api":  {"gatekeeper", "killswitch"},
+		"lane5-api":  {"gatekeeper", "killswitch"},
 	}
 	if len(p.Policies) != len(want) {
 		t.Fatalf("policies = %d, want %d", len(p.Policies), len(want))
@@ -94,6 +104,37 @@ func TestExodusPackFile(t *testing.T) {
 	}
 }
 
+// A host with no policy is allowed, so every lane name needs one that requires
+// Gatekeeper. The list is literal on purpose: it must not come from the pack.
+func TestEveryLaneHostRequiresGatekeeper(t *testing.T) {
+	s, cache, _ := newStore(t)
+	g := ApplyAtStart(s, cache, exodusPack, ksHost, gkHost)
+	if err := g.ApplyErr(); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, host := range []string{
+		"lane1.domostack.dev",
+		"lane2.domostack.dev",
+		"lane3.domostack.dev",
+		"lane4.domostack.dev",
+		"lane5.domostack.dev",
+		"lane1-api.domostack.dev",
+		"lane2-api.domostack.dev",
+		"lane3-api.domostack.dev",
+		"lane4-api.domostack.dev",
+		"lane5-api.domostack.dev",
+	} {
+		p, err := s.GetByHost(host)
+		if err != nil || p == nil {
+			t.Errorf("no policy for %s (err=%v)", host, err)
+			continue
+		}
+		if !p.GatekeeperRequired {
+			t.Errorf("%s does not require Gatekeeper", host)
+		}
+	}
+}
+
 // The production pack must not change shape because of the exodus pack.
 func TestProductionPackUnchanged(t *testing.T) {
 	p, err := pack.ParsePackFile(prodPack)
@@ -111,8 +152,8 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 	if err := g.ApplyErr(); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if g.Expected() != 7 {
-		t.Errorf("expected = %d, want 7", g.Expected())
+	if g.Expected() != 17 {
+		t.Errorf("expected = %d, want 17", g.Expected())
 	}
 	if err := g.Check(s); err != nil {
 		t.Errorf("check after apply: %v", err)
@@ -130,6 +171,16 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 		"dfm.domostack.dev":        {true, true},
 		"pickem.domostack.dev":     {true, true},
 		"cp.domostack.dev":         {true, true},
+		"lane1.domostack.dev":      {true, true},
+		"lane2.domostack.dev":      {true, true},
+		"lane3.domostack.dev":      {true, true},
+		"lane4.domostack.dev":      {true, true},
+		"lane5.domostack.dev":      {true, true},
+		"lane1-api.domostack.dev":  {true, true},
+		"lane2-api.domostack.dev":  {true, true},
+		"lane3-api.domostack.dev":  {true, true},
+		"lane4-api.domostack.dev":  {true, true},
+		"lane5-api.domostack.dev":  {true, true},
 	} {
 		p, ok := got[host]
 		if !ok {
@@ -140,8 +191,8 @@ func TestApplyAtStart_AppliesAndIsReady(t *testing.T) {
 			t.Errorf("%s: ks=%v gk=%v, want ks=%v gk=%v", host, p.KillswitchRequired, p.GatekeeperRequired, want[0], want[1])
 		}
 	}
-	if len(all) != 7 {
-		t.Errorf("policies = %d, want 7", len(all))
+	if len(all) != 17 {
+		t.Errorf("policies = %d, want 17", len(all))
 	}
 }
 
@@ -156,7 +207,7 @@ func TestCheck_NotReadyWhenPolicyDeleted_ReadyAfterReapply(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := g.Check(s)
-	if err == nil || !strings.Contains(err.Error(), "6 of 7") || !strings.Contains(err.Error(), "echo.domostack.dev") {
+	if err == nil || !strings.Contains(err.Error(), "16 of 17") || !strings.Contains(err.Error(), "echo.domostack.dev") {
 		t.Fatalf("check after delete = %v, want not ready naming echo.domostack.dev", err)
 	}
 	// A restart re-applies the pack.
@@ -174,8 +225,8 @@ func TestCheck_EmptyStoreNotReady(t *testing.T) {
 	for _, p := range all {
 		s.Delete(p.ID)
 	}
-	if err := g.Check(s); err == nil || !strings.Contains(err.Error(), "0 of 7") {
-		t.Errorf("check on empty store = %v, want 0 of 7", err)
+	if err := g.Check(s); err == nil || !strings.Contains(err.Error(), "0 of 17") {
+		t.Errorf("check on empty store = %v, want 0 of 17", err)
 	}
 }
 

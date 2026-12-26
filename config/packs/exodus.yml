@@ -6,7 +6,8 @@
 #
 # Exodus is reached only as *.domostack.dev through its own tunnel, so the only
 # common domain is domostack.dev. The platform rows and echo copy genesis's rows
-# for those four names; dfm, pickem and cp are exodus-only and copy echo's shape.
+# for those four names; dfm, pickem, cp and the ten lane names (lane1..lane5 and
+# lane1-api..lane5-api) are exodus-only and copy echo's shape.
 version: 1
 pack: exodus
 common_domains:
@@ -71,3 +72,93 @@ policies:
       - killswitch
     expand_common_domains: true
     subdomain: cp
+
+  - key: lane1
+    name: Lane 1
+    description: Lane 1 web client
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane1
+
+  - key: lane2
+    name: Lane 2
+    description: Lane 2 web client
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane2
+
+  - key: lane3
+    name: Lane 3
+    description: Lane 3 web client
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane3
+
+  - key: lane4
+    name: Lane 4
+    description: Lane 4 web client
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane4
+
+  - key: lane5
+    name: Lane 5
+    description: Lane 5 web client
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane5
+
+  - key: lane1-api
+    name: Lane 1 API
+    description: Lane 1 API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane1-api
+
+  - key: lane2-api
+    name: Lane 2 API
+    description: Lane 2 API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane2-api
+
+  - key: lane3-api
+    name: Lane 3 API
+    description: Lane 3 API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane3-api
+
+  - key: lane4-api
+    name: Lane 4 API
+    description: Lane 4 API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane4-api
+
+  - key: lane5-api
+    name: Lane 5 API
+    description: Lane 5 API
+    required_services:
+      - gatekeeper
+      - killswitch
+    expand_common_domains: true
+    subdomain: lane5-api
